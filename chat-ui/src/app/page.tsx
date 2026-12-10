@@ -15,7 +15,7 @@ export default function Home() {
     setLoading(true);
 
     try {
-      const response = await fetch("https://your-render-api.onrender.com/api/chat", {
+      const response = await fetch("https://saman-chat-api.onrender.com/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: newMessages }),
