@@ -8,3 +8,6 @@ ENV ENABLE_OLLAMA_API=false
 ENV ENABLE_OPENAI_API=true
 ENV ENABLE_RAG_WEB_SEARCH=false
 ENV ENABLE_IMAGE_GENERATION=false
+
+# تنظیم مدل پیش‌فرض (اختیاری)
+ENV DEFAULT_MODELS=auto-route
