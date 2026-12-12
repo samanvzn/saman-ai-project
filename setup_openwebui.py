@@ -2,30 +2,27 @@ import os
 import sqlite3
 import json
 import time
-import uuid
 
 DB_PATH = "/app/backend/data/webui.db"
 
 def setup():
-    print("⏳ در حال انتظار برای آماده شدن دیتابیس...")
+    print("Waiting for database...")
     time.sleep(15)
     
     if not os.path.exists(DB_PATH):
-        print("❌ دیتابیس پیدا نشد. لطفاً دوباره تلاش کنید.")
+        print("Database not found.")
         return
 
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
-    # دریافت UUID کاربر ادمین
     cursor.execute("SELECT id FROM user WHERE role = 'admin' LIMIT 1")
     admin_row = cursor.fetchone()
     if not admin_row:
-        print("❌ کاربر ادمین پیدا نشد. لطفاً ابتدا یک ادمین بسازید.")
+        print("Admin user not found.")
         return
     admin_id = admin_row[0]
 
-    # ۱. ساخت ابزار گیت‌هاب (کامل)
     tool_id = "github_manager"
     tool_content = """
 import os
@@ -49,78 +46,70 @@ def get_user_info(account_name: str) -> str:
     \"\"\"Get user information for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
-        return f"❌ توکن برای {account_name} تنظیم نشده است."
+        return f"Token for {account_name} not set."
     headers = {"Authorization": f"token {token}"}
     res = requests.get("https://api.github.com/user", headers=headers)
     if res.status_code == 200:
         data = res.json()
-        return f"✅ {account_name} (یوزرنیم: {data.get('login')} | مخازن: {data.get('public_repos')})"
-    return f"❌ خطا: {res.status_code}"
+        return f"OK {account_name} (login: {data.get('login')} | repos: {data.get('public_repos')})"
+    return f"Error: {res.status_code}"
 
 def create_repo(account_name: str, repo_name: str, private: bool = False) -> str:
     \"\"\"Create a new repository for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
-        return f"❌ توکن برای {account_name} تنظیم نشده است."
+        return f"Token for {account_name} not set."
     headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
     data = {"name": repo_name, "private": private}
     res = requests.post("https://api.github.com/user/repos", headers=headers, json=data)
     if res.status_code == 201:
-        return f"✅ ریپازیتوری {repo_name} برای {account_name} ساخته شد."
-    return f"❌ خطا: {res.status_code} - {res.text}"
+        return f"Repo {repo_name} created for {account_name}."
+    return f"Error: {res.status_code} - {res.text}"
 
 def list_repos(account_name: str) -> str:
     \"\"\"List all repositories for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
-        return f"❌ توکن برای {account_name} تنظیم نشده است."
+        return f"Token for {account_name} not set."
     headers = {"Authorization": f"token {token}"}
     res = requests.get("https://api.github.com/user/repos", headers=headers)
     if res.status_code == 200:
         repos = res.json()
         repo_names = [repo["name"] for repo in repos]
-        return f"📁 مخازن {account_name}: {', '.join(repo_names)}"
-    return f"❌ خطا: {res.status_code}"
+        return f"Repos for {account_name}: {', '.join(repo_names)}"
+    return f"Error: {res.status_code}"
 """
     
-    # حذف ابزار قبلی (اگر وجود دارد)
     cursor.execute("DELETE FROM tool WHERE id = ?", (tool_id,))
-    
-    # درج ابزار جدید
     cursor.execute(
         "INSERT INTO tool (id, user_id, name, content, meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))",
-        (tool_id, admin_id, "GitHub Manager", tool_content, json.dumps({"description": "اتصال به ۸ اکانت گیت‌هاب"}))
+        (tool_id, admin_id, "GitHub Manager", tool_content, json.dumps({"description": "Connection to 8 GitHub accounts"}))
     )
-    print("✅ ابزار گیت‌هاب ساخته شد.")
+    print("GitHub tool created.")
 
-    # ۲. ساخت مدل جدید
     model_id = "github-manager"
     model_meta = {
-        "description": "مدل متصل به ۸ اکانت گیت‌هاب",
+        "description": "Model connected to 8 GitHub accounts",
         "toolIds": [tool_id]
     }
     
-    # حذف مدل قبلی (اگر وجود دارد)
     cursor.execute("DELETE FROM model WHERE id = ?", (model_id,))
-    
-    # درج مدل جدید
     cursor.execute(
         "INSERT INTO model (id, user_id, name, meta, params, created_at, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))",
         (model_id, admin_id, "GitHub Manager", json.dumps(model_meta), json.dumps({"base_model_id": "auto-route"}))
     )
-    print("✅ مدل GitHub Manager ساخته شد.")
+    print("GitHub Manager model created.")
 
-    # ۳. لینک کردن ابزار به مدل (در جدول model_tools)
     cursor.execute("DELETE FROM model_tools WHERE model_id = ? AND tool_id = ?", (model_id, tool_id))
     try:
         cursor.execute("INSERT INTO model_tools (model_id, tool_id) VALUES (?, ?)", (model_id, tool_id))
-        print("✅ ابزار به مدل لینک شد.")
+        print("Tool linked to model.")
     except Exception as e:
-        print(f"⚠️ خطا در لینک کردن ابزار: {e}")
+        print(f"Link error: {e}")
 
     conn.commit()
     conn.close()
-    print("🏁 عملیات با موفقیت به پایان رسید.")
+    print("Setup completed successfully.")
 
 if __name__ == "__main__":
     setup()
