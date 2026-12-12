@@ -1,42 +1,33 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import requests
+# main.py
 import os
+import requests
 
-app = FastAPI()
+# این تابع برای Open WebUI تعریف می‌شود
+def github_manager(account_name: str) -> str:
+    """
+    دریافت اطلاعات یک اکانت گیت‌هاب با استفاده از نام آن
+    :param account_name: نام اکانت (مثلاً Hooshai)
+    """
+    accounts = {
+        "Hooshai": os.getenv("GITHUB_TOKEN_HOOSHAI"),
+        "Aisasanai": os.getenv("GITHUB_TOKEN_AISASANAI"),
+        "Farboudyari": os.getenv("GITHUB_TOKEN_FARBOUDYARI"),
+        "karavantarikh-ai": os.getenv("GITHUB_TOKEN_KARAVANTARIKH"),
+        "chinafinds4-cyber": os.getenv("GITHUB_TOKEN_CHINAFINDS"),
+        "navganta": os.getenv("GITHUB_TOKEN_NAVGATA"),
+        "sarehaboud": os.getenv("GITHUB_TOKEN_SAREHABOUD"),
+        "shibaamiri33": os.getenv("GITHUB_TOKEN_SHIBAAMIRI"),
+    }
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    token = accounts.get(account_name)
+    if not token:
+        return f"❌ توکن برای {account_name} تنظیم نشده است."
 
-FREELLMAPI_URL = os.getenv("FREELLMAPI_URL", "https://saman-free-llm-api.onrender.com/v1/chat/completions")
+    headers = {"Authorization": f"token {token}"}
+    res = requests.get("https://api.github.com/user", headers=headers)
 
-class ChatRequest(BaseModel):
-    messages: list
-
-@app.post("/api/chat")
-async def chat(request: ChatRequest):
-    try:
-        response = requests.post(
-            FREELLMAPI_URL,
-            json={
-                "model": "gemini-1.5-flash",
-                "messages": request.messages
-            },
-            headers={"Content-Type": "application/json"},
-            timeout=60
-        )
-        response.raise_for_status()
-        data = response.json()
-        return {"content": data["choices"][0]["message"]["content"]}
-    except Exception as e:
-        return {"content": f"خطا در ارتباط با هوش مصنوعی: {str(e)}"}
-
-@app.get("/")
-def read_root():
-    return {"status": "ok", "message": "API is running!"}
+    if res.status_code == 200:
+        data = res.json()
+        return f"✅ اتصال به {account_name} برقرار است. (یوزرنیم: {data.get('login')} | تعداد مخازن: {data.get('public_repos')})"
+    else:
+        return f"❌ خطا در اتصال به {account_name}: {res.status_code}"
