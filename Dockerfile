@@ -6,10 +6,9 @@ RUN apt-get update && apt-get install -y python3 python3-pip && pip3 install req
 
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-RUN echo 'python3 /app/setup_openwebui.py &' > /app/start.sh && chmod +x /app/start.sh
+# Create a startup script that runs setup in background then starts Open WebUI
+RUN printf '#!/bin/bash\npython3 /app/setup_openwebui.py &\nexec /app/backend/start.sh\n' > /app/run.sh && chmod +x /app/run.sh
 
 USER user
 
-ENTRYPOINT ["/app/start.sh"]
-
-CMD ["bash", "-c", "bash start.sh & /app/backend/start.sh"]
+ENTRYPOINT ["/app/run.sh"]
