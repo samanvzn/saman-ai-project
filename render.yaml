@@ -25,3 +25,29 @@ services:
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
         value: sk-1234
+  - type: web
+    name: saman-open-webui
+    env: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: GITHUB_TOKEN_HOOSHAI
+        sync: false
+      - key: GITHUB_TOKEN_AISASANAI
+        sync: false
+      - key: GITHUB_TOKEN_FARBOUDYARI
+        sync: false
+      - key: GITHUB_TOKEN_KARAVANTARIKH
+        sync: false
+      - key: GITHUB_TOKEN_CHINAFINDS
+        sync: false
+      - key: GITHUB_TOKEN_NAVGATA
+        sync: false
+      - key: GITHUB_TOKEN_SAREHABOUD
+        sync: false
+      - key: GITHUB_TOKEN_SHIBAAMIRI
+        sync: false
+      - key: OPENAI_API_BASE_URL
+        value: https://saman-free-llm-api.onrender.com/v1
+      - key: OPENAI_API_KEY
+        value: sk-1234
