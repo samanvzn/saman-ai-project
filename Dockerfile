@@ -1,17 +1,10 @@
-FROM ghcr.io/open-webui/open-terminal:latest
+# استفاده از ایمیج رسمی و لایت Open WebUI
+FROM ghcr.io/open-webui/open-webui:slim
 
-USER root
-
-# نصب ابزارهای لازم و rclone
-RUN apt-get update && apt-get install -y unzip curl && \
-    curl -L https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-amd64.zip -o /tmp/rclone.zip && \
-    unzip /tmp/rclone.zip -d /tmp/ && \
-    mv /tmp/rclone-v1.76.0-linux-amd64/rclone /usr/local/bin/ && \
-    chmod +x /usr/local/bin/rclone && \
-    rm -rf /tmp/rclone* && \
-    apt-get clean
-
-# کپی کردن فایل کانفیگ به مسیر کاربر
-USER user
-RUN mkdir -p /home/user/.config/rclone
-COPY --chown=user:user rclone.conf /home/user/.config/rclone/rclone.conf
+# تنظیمات محیطی برای اتصال به freellmapi
+ENV OPENAI_API_BASE_URL=https://saman-free-llm-api.onrender.com/v1
+ENV OPENAI_API_KEY=freellmapi-53168dc3d42222781f7e43fde636a96c795553e165200817
+ENV ENABLE_OLLAMA_API=false
+ENV ENABLE_OPENAI_API=true
+ENV ENABLE_RAG_WEB_SEARCH=false
+ENV ENABLE_IMAGE_GENERATION=false
