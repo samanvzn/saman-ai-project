@@ -3,51 +3,75 @@ import sqlite3
 import json
 import time
 import subprocess
+import sys
 
 DB_PATH = "/app/backend/data/webui.db"
 CONFIG_PATH = "/app/config.json"
 
+def log(msg):
+    print(f"[SETUP] {msg}", flush=True)
+
+def wait_for_db(max_wait=120):
+    start = time.time()
+    while time.time() - start < max_wait:
+        if os.path.exists(DB_PATH):
+            try:
+                conn = sqlite3.connect(DB_PATH)
+                cursor = conn.cursor()
+                cursor.execute("SELECT id FROM user WHERE role = 'admin' LIMIT 1")
+                if cursor.fetchone():
+                    conn.close()
+                    log("Database is ready.")
+                    return True
+                conn.close()
+            except Exception as e:
+                log(f"DB check error: {e}")
+        time.sleep(5)
+    log("Timeout waiting for database.")
+    return False
+
 def setup():
-    print("Waiting for database...")
-    time.sleep(15)
+    log("Starting setup...")
     
-    # Download config.json from Google Drive using rclone
-    print("Downloading config.json from Google Drive...")
+    if not wait_for_db():
+        log("Failed to connect to database.")
+        return
+    
+    # Download config.json from Google Drive
+    log("Downloading config.json from Google Drive...")
     try:
-        subprocess.run(
+        result = subprocess.run(
             ["rclone", "copy", "gdrive1:config.json", "/app/"],
             check=True,
-            capture_output=True
+            capture_output=True,
+            text=True
         )
-        print("Config downloaded successfully.")
+        log(f"rclone output: {result.stdout}")
+        log(f"rclone error: {result.stderr}")
     except Exception as e:
-        print(f"Failed to download config: {e}")
+        log(f"Failed to download config: {e}")
         return
     
     if not os.path.exists(CONFIG_PATH):
-        print("Config file not found.")
+        log("Config file not found after download.")
         return
     
     with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
         config = json.load(f)
     
     github_tokens = config.get('github_tokens', {})
-    gdrive_accounts = config.get('gdrive_accounts', {})
+    log(f"Loaded {len(github_tokens)} github tokens.")
     
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-
+    
     cursor.execute("SELECT id FROM user WHERE role = 'admin' LIMIT 1")
-    admin_row = cursor.fetchone()
-    if not admin_row:
-        print("Admin user not found.")
-        return
-    admin_id = admin_row[0]
-
-    # 1. Create GitHub Tool
+    admin_id = cursor.fetchone()[0]
+    log(f"Admin ID: {admin_id}")
+    
+    # Create tool
     tool_id = "github_manager"
     tool_content = """
-import os
 import requests
 from typing import Optional
 
@@ -96,9 +120,9 @@ def list_repos(account_name: str) -> str:
         "INSERT INTO tool (id, user_id, name, content, meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))",
         (tool_id, admin_id, "GitHub Manager", tool_content, json.dumps({"description": "Connection to 8 GitHub accounts"}))
     )
-    print("GitHub tool created.")
-
-    # 2. Create Model
+    log("GitHub tool created.")
+    
+    # Create model
     model_id = "github-manager"
     model_meta = {
         "description": "Model connected to 8 GitHub accounts",
@@ -110,19 +134,16 @@ def list_repos(account_name: str) -> str:
         "INSERT INTO model (id, user_id, name, meta, params, created_at, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))",
         (model_id, admin_id, "GitHub Manager", json.dumps(model_meta), json.dumps({"base_model_id": "auto-route"}))
     )
-    print("GitHub Manager model created.")
-
-    # 3. Link tool to model
+    log("GitHub Manager model created.")
+    
+    # Link
     cursor.execute("DELETE FROM model_tools WHERE model_id = ? AND tool_id = ?", (model_id, tool_id))
-    try:
-        cursor.execute("INSERT INTO model_tools (model_id, tool_id) VALUES (?, ?)", (model_id, tool_id))
-        print("Tool linked to model.")
-    except Exception as e:
-        print(f"Link error: {e}")
-
+    cursor.execute("INSERT INTO model_tools (model_id, tool_id) VALUES (?, ?)", (model_id, tool_id))
+    log("Tool linked to model.")
+    
     conn.commit()
     conn.close()
-    print("Setup completed successfully.")
+    log("Setup completed successfully.")
 
 if __name__ == "__main__":
     setup()
