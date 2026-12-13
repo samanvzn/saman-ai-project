@@ -2,17 +2,38 @@ import os
 import sqlite3
 import json
 import time
+import subprocess
 
 DB_PATH = "/app/backend/data/webui.db"
+CONFIG_PATH = "/app/config.json"
 
 def setup():
     print("Waiting for database...")
     time.sleep(15)
     
-    if not os.path.exists(DB_PATH):
-        print("Database not found.")
+    # Download config.json from Google Drive using rclone
+    print("Downloading config.json from Google Drive...")
+    try:
+        subprocess.run(
+            ["rclone", "copy", "gdrive1:config.json", "/app/"],
+            check=True,
+            capture_output=True
+        )
+        print("Config downloaded successfully.")
+    except Exception as e:
+        print(f"Failed to download config: {e}")
         return
-
+    
+    if not os.path.exists(CONFIG_PATH):
+        print("Config file not found.")
+        return
+    
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+        config = json.load(f)
+    
+    github_tokens = config.get('github_tokens', {})
+    gdrive_accounts = config.get('gdrive_accounts', {})
+    
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
@@ -23,27 +44,19 @@ def setup():
         return
     admin_id = admin_row[0]
 
+    # 1. Create GitHub Tool
     tool_id = "github_manager"
     tool_content = """
 import os
 import requests
 from typing import Optional
 
+GITHUB_TOKENS = """ + json.dumps(github_tokens) + """
+
 def _get_token(account_name: str) -> Optional[str]:
-    accounts = {
-        "Hooshai": os.getenv("GITHUB_TOKEN_HOOSHAI"),
-        "aisasanai": os.getenv("GITHUB_TOKEN_AISASANAI"),
-        "farboudyari": os.getenv("GITHUB_TOKEN_FARBOUDYARI"),
-        "karavantarikh-ai": os.getenv("GITHUB_TOKEN_KARAVANTARIKH"),
-        "chinafinds4-cyber": os.getenv("GITHUB_TOKEN_CHINAFINDS"),
-        "navganta": os.getenv("GITHUB_TOKEN_NAVGATA"),
-        "sarehaboud": os.getenv("GITHUB_TOKEN_SAREHABOUD"),
-        "shibaamiri33": os.getenv("GITHUB_TOKEN_SHIBAAMIRI"),
-    }
-    return accounts.get(account_name)
+    return GITHUB_TOKENS.get(account_name)
 
 def get_user_info(account_name: str) -> str:
-    \"\"\"Get user information for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
         return f"Token for {account_name} not set."
@@ -55,7 +68,6 @@ def get_user_info(account_name: str) -> str:
     return f"Error: {res.status_code}"
 
 def create_repo(account_name: str, repo_name: str, private: bool = False) -> str:
-    \"\"\"Create a new repository for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
         return f"Token for {account_name} not set."
@@ -67,7 +79,6 @@ def create_repo(account_name: str, repo_name: str, private: bool = False) -> str
     return f"Error: {res.status_code} - {res.text}"
 
 def list_repos(account_name: str) -> str:
-    \"\"\"List all repositories for a specific GitHub account.\"\"\"
     token = _get_token(account_name)
     if not token:
         return f"Token for {account_name} not set."
@@ -87,6 +98,7 @@ def list_repos(account_name: str) -> str:
     )
     print("GitHub tool created.")
 
+    # 2. Create Model
     model_id = "github-manager"
     model_meta = {
         "description": "Model connected to 8 GitHub accounts",
@@ -100,6 +112,7 @@ def list_repos(account_name: str) -> str:
     )
     print("GitHub Manager model created.")
 
+    # 3. Link tool to model
     cursor.execute("DELETE FROM model_tools WHERE model_id = ? AND tool_id = ?", (model_id, tool_id))
     try:
         cursor.execute("INSERT INTO model_tools (model_id, tool_id) VALUES (?, ?)", (model_id, tool_id))
