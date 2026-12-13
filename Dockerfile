@@ -14,7 +14,5 @@ COPY setup_openwebui.py /app/setup_openwebui.py
 
 USER user
 
-# Create a wrapper script that sets PORT before starting Open WebUI
-RUN printf '#!/bin/bash\nexport PORT=${PORT:-8080}\nexport HOST=0.0.0.0\npython3 /app/setup_openwebui.py &\nexec bash start.sh\n' > /app/run.sh && chmod +x /app/run.sh
-
-ENTRYPOINT ["/app/run.sh"]
+# No ENV PORT, no EXPOSE, no custom entrypoint
+# Let Open WebUI use Render's PORT env var automatically
