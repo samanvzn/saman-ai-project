@@ -6,7 +6,7 @@ services:
     plan: free
     envVars:
       - key: WEBUI_SECRET_KEY
-        value: saman-super-secret-key-2026-change-me
+        value: saman-super-secret-key-2026-change-me-please
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
@@ -39,3 +39,15 @@ services:
         value: sk-1234
       - key: VECTOR_DB
         value: chroma
+      - key: ENABLE_RAG_WEB_SEARCH
+        value: "false"
+      - key: ENABLE_RAG_LOCAL_WEB_FETCH
+        value: "false"
+      - key: RAG_EMBEDDING_AUTO_UPDATE
+        value: "false"
+      - key: ENABLE_RAG_HYBRID_SEARCH
+        value: "false"
+      - key: RAG_TOP_K
+        value: "1"
+      - key: RAG_CHUNK_SIZE
+        value: "100"
