@@ -45,9 +45,9 @@ services:
         value: "false"
       - key: RAG_EMBEDDING_AUTO_UPDATE
         value: "false"
-      - key: ENABLE_RAG_HYBRID_SEARCH
+      - key: ENABLE_LOCAL_MODELS
         value: "false"
-      - key: RAG_TOP_K
-        value: "1"
-      - key: RAG_CHUNK_SIZE
-        value: "100"
+      - key: ENABLE_OLLAMA_API
+        value: "false"
+      - key: WEBUI_AUTH
+        value: "false"

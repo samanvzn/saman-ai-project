@@ -1,5 +1,6 @@
 FROM ghcr.io/open-webui/open-webui:main
 
+# ۱. نصب ابزارهای ضروری (rclone, python)
 RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
     pip3 install requests --break-system-packages && \
     curl -L https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-amd64.zip -o /tmp/rclone.zip && \
@@ -8,15 +9,36 @@ RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
     chmod +x /usr/local/bin/rclone && \
     rm -rf /tmp/rclone*
 
+# ۲. لاغر کردن Open WebUI (حذف پکیج‌های سنگین که استفاده نمی‌کنیم)
+RUN pip3 uninstall -y \
+    chromadb \
+    sentence-transformers \
+    torch \
+    torchvision \
+    transformers \
+    opencv-python \
+    pillow \
+    matplotlib \
+    scipy \
+    pytest \
+    black \
+    isort \
+    || true
+
+# ۳. پاک کردن کش‌های پایتون و فایل‌های موقت برای آزادسازی فضا و رم
+RUN rm -rf /root/.cache/pip && \
+    find / -name "*.pyc" -delete && \
+    find / -name "__pycache__" -type d -exec rm -rf {} + || true
+
+# ۴. کپی کردن اسکریپت (فعلاً اجرا نمیشه)
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=5 \
+# ۵. Health check با زمان انتظار بیشتر (چون سرویس لاغر شده، دیرتر بالا میاد)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=240s --retries=10 \
   CMD curl -f http://localhost:8080/health || exit 1
 
-# اجرای setup در پس‌زمینه + شروع Open WebUI با uvicorn مستقیم
-CMD (sleep 60 && python3 /app/setup_openwebui.py &) && \
-    export WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-saman-super-secret-key-2026-change-me-please} && \
+# ۶. اجرای uvicorn با محدودیت‌های سخت‌گیرانه‌تر
+CMD export WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-saman-super-secret-key-2026-change-me-please} && \
     export RAG_EMBEDDING_ENGINE=openai && \
     export RAG_EMBEDDING_MODEL=text-embedding-3-small && \
     export RAG_OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL} && \
@@ -24,4 +46,8 @@ CMD (sleep 60 && python3 /app/setup_openwebui.py &) && \
     export ENABLE_RAG_WEB_SEARCH=false && \
     export ENABLE_RAG_LOCAL_WEB_FETCH=false && \
     export RAG_EMBEDDING_AUTO_UPDATE=false && \
-    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080
+    export ENABLE_LOCAL_MODELS=false && \
+    export ENABLE_OLLAMA_API=false && \
+    export VECTOR_DB=chroma && \
+    export WEBUI_AUTH=false && \
+    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 --limit-concurrency 2
