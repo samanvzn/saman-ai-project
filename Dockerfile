@@ -14,7 +14,4 @@ COPY setup_openwebui.py /app/setup_openwebui.py
 
 USER user
 
-ENV PORT=8080
-EXPOSE 8080
-
 ENTRYPOINT ["/bin/bash", "-c", "python3 /app/setup_openwebui.py & exec bash start.sh"]
