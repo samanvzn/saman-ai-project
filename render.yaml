@@ -29,3 +29,13 @@ services:
         sync: false
       - key: RCLONE_CONFIG_CONTENT
         sync: false
+      - key: RAG_EMBEDDING_ENGINE
+        value: openai
+      - key: RAG_EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: RAG_OPENAI_API_BASE_URL
+        value: https://saman-free-llm-api.onrender.com/v1
+      - key: RAG_OPENAI_API_KEY
+        value: sk-1234
+      - key: VECTOR_DB
+        value: chroma
