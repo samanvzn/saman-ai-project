@@ -5,6 +5,8 @@ services:
     dockerfilePath: ./Dockerfile
     plan: free
     envVars:
+      - key: PORT
+        value: 8080
       - key: WEBUI_SECRET_KEY
         generateValue: true
       - key: GITHUB_TOKEN_HOOSHAI
