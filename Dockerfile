@@ -10,10 +10,9 @@ RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
 
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-# Health check برای اینکه Render زودتر متوجه بشه سرویس بالا اومده
-HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=5 \
   CMD curl -f http://localhost:8080/health || exit 1
 
-# اجرای اسکریپت setup قبل از شروع Open WebUI
-CMD python3 /app/setup_openwebui.py && \
-    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080
+# اجرای setup در پس‌زمینه + شروع Open WebUI با start.sh
+CMD (python3 /app/setup_openwebui.py &) && bash start.sh
