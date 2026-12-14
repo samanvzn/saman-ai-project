@@ -6,13 +6,13 @@ services:
     plan: free
     envVars:
       - key: WEBUI_SECRET_KEY
-        value: کلید_اولی_که_قبلا_ساختی  # ← 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0= Fernet قبلی
+        value: _TShBAonwDnIt9BlJ4kfzxMC1U0TCHQ9zx3jfuNeepE=
       - key: OAUTH_SESSION_TOKEN_ENCRYPTION_KEY
-        value: کلید_دومی_که_الان_ساختی  # ← AESuMPgIA7bb6vfXSG0DgUt-ILR8yRqlkKRdHDq-R08= OAuth
+        value: _TShBAonwDnIt9BlJ4kfzxMC1U0TCHQ9zx3jfuNeepE=
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
-        value: sk-1234
+        value: freellmapi-53168dc3d42222781f7e43fde636a96c795553e185200817
       - key: GITHUB_TOKEN_HOOSHAI
         sync: false
       - key: GITHUB_TOKEN_AISASANAI
@@ -38,7 +38,7 @@ services:
       - key: RAG_OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: RAG_OPENAI_API_KEY
-        value: sk-1234
+        value: freellmapi-53168dc3d42222781f7e43fde636a96c795553e185200817
       - key: VECTOR_DB
         value: chroma
       - key: ENABLE_RAG_WEB_SEARCH
@@ -52,4 +52,6 @@ services:
       - key: ENABLE_OLLAMA_API
         value: "false"
       - key: WEBUI_AUTH
-        value: "false"
+        value: "True"
+      - key: ENABLE_PERSISTENT_CONFIG
+        value: "False"
