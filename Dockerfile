@@ -29,12 +29,10 @@ RUN rm -rf /root/.cache/pip && \
 
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=10 \
-  CMD curl -f http://localhost:8080/health || exit 1
 
 # ست کردن کلیدها مستقیم در Dockerfile (مقادیر رو با کلیدهای واقعی خودت جایگزین کن)
-CMD export WEBUI_SECRET_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
-    export OAUTH_SESSION_TOKEN_ENCRYPTION_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
+CMD export WEBUI_SECRET_KEY="5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
+    export OAUTH_SESSION_TOKEN_ENCRYPTION_KEY="5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
     export RAG_EMBEDDING_ENGINE=openai && \
     export RAG_EMBEDDING_MODEL=text-embedding-3-small && \
     export RAG_OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL} && \
