@@ -48,4 +48,4 @@ CMD export WEBUI_SECRET_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
     export WEBUI_AUTH=true && \
     export WEB_CONCURRENCY=1 && \
     export UVICORN_WORKERS=1 && \
-    mkdir -p /app/backend/data && uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
+    rm -rf /app/backend/data/* mkdir -p /app/backend/data && uvicornmkdir -p /app/backend/data && uvicorn uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
