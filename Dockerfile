@@ -9,35 +9,33 @@ RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
     chmod +x /usr/local/bin/rclone && \
     rm -rf /tmp/rclone*
 
-# ۲. لاغر کردن Open WebUI
+# ۲. حذف کامل پکیج‌های سنگین (مخصوصاً sentence-transformers)
 RUN pip3 uninstall -y \
     torch \
     torchvision \
     transformers \
+    sentence-transformers \
     opencv-python \
     matplotlib \
     pytest \
     black \
     isort \
+    scipy \
+    pandas \
     || true
 
-RUN pip3 install pillow chromadb sentence-transformers --break-system-packages || true
+# ۳. فقط pillow و chromadb رو نگه می‌داریم (numpy رو هم نگه می‌داریم چون chromadb بهش نیاز داره)
+RUN pip3 install pillow chromadb numpy --break-system-packages || true
 
-# ۳. پاک کردن کش‌ها
+# ۴. پاک کردن کش‌ها
 RUN rm -rf /root/.cache/pip && \
     find /app -name "*.pyc" -delete && \
     find /app -name "__pycache__" -type d -exec rm -rf {} + || true
 
-# ۴. ساخت Swap 512MB برای جلوگیری از OOM
-RUN fallocate -l 512M /swapfile && \
-    chmod 600 /swapfile && \
-    mkswap /swapfile && \
-    swapon /swapfile || true
-
 # ۵. کپی کردن اسکریپت (فعلاً اجرا نمیشه)
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-# ۶. Health check با زمان انتظار بیشتر
+# ۶. Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=10 \
   CMD curl -f http://localhost:8080/health || exit 1
 
