@@ -21,7 +21,6 @@ RUN pip3 uninstall -y \
     pandas \
     || true
 
-# black و pillow و chromadb و numpy رو نگه می‌داریم (چون Open WebUI بهشون نیاز داره)
 RUN pip3 install pillow chromadb numpy black --break-system-packages || true
 
 RUN rm -rf /root/.cache/pip && \
@@ -34,8 +33,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=10 \
   CMD curl -f http://localhost:8080/health || exit 1
 
 # ست کردن کلیدها مستقیم در Dockerfile (مقادیر رو با کلیدهای واقعی خودت جایگزین کن)
-CMD export WEBUI_SECRET_KEY="AESuMPgIA7bb6vfXSG0DgUt-ILR8yRqlkKRdHDq-R08=" && \
-    export OAUTH_SESSION_TOKEN_ENCRYPTION_KEY="5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
+CMD export WEBUI_SECRET_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
+    export OAUTH_SESSION_TOKEN_ENCRYPTION_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
     export RAG_EMBEDDING_ENGINE=openai && \
     export RAG_EMBEDDING_MODEL=text-embedding-3-small && \
     export RAG_OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL} && \
@@ -49,4 +48,4 @@ CMD export WEBUI_SECRET_KEY="AESuMPgIA7bb6vfXSG0DgUt-ILR8yRqlkKRdHDq-R08=" && \
     export WEBUI_AUTH=false && \
     export WEB_CONCURRENCY=1 && \
     export UVICORN_WORKERS=1 && \
-    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 --limit-concurrency 1
+    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
