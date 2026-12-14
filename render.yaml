@@ -6,7 +6,9 @@ services:
     plan: free
     envVars:
       - key: WEBUI_SECRET_KEY
-        value: 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=
+        value: کلید_اولی_که_قبلا_ساختی  # ← 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0= Fernet قبلی
+      - key: OAUTH_SESSION_TOKEN_ENCRYPTION_KEY
+        value: کلید_دومی_که_الان_ساختی  # ← AESuMPgIA7bb6vfXSG0DgUt-ILR8yRqlkKRdHDq-R08= OAuth
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
