@@ -45,7 +45,7 @@ CMD export WEBUI_SECRET_KEY=" 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
     export ENABLE_LOCAL_MODELS=false && \
     export ENABLE_OLLAMA_API=false && \
     export VECTOR_DB=chroma && \
-    export WEBUI_AUTH=false && \
+    export WEBUI_AUTH=true && \
     export WEB_CONCURRENCY=1 && \
     export UVICORN_WORKERS=1 && \
-    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
+    rm -f /app/backend/data/webui.db && uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
