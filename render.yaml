@@ -6,7 +6,7 @@ services:
     plan: free
     envVars:
       - key: WEBUI_SECRET_KEY
-        value: saman-super-secret-key-2026-change-me-please
+        value: 5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
