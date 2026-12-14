@@ -1,6 +1,5 @@
 FROM ghcr.io/open-webui/open-webui:main
 
-# ۱. نصب ابزارهای ضروری (rclone, python)
 RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
     pip3 install requests --break-system-packages && \
     curl -L https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-amd64.zip -o /tmp/rclone.zip && \
@@ -9,7 +8,6 @@ RUN apt-get update && apt-get install -y python3 python3-pip unzip curl && \
     chmod +x /usr/local/bin/rclone && \
     rm -rf /tmp/rclone*
 
-# ۲. لاغر کردن Open WebUI (فقط پکیج‌های خیلی سنگین رو حذف می‌کنیم)
 RUN pip3 uninstall -y \
     torch \
     torchvision \
@@ -21,23 +19,19 @@ RUN pip3 uninstall -y \
     isort \
     || true
 
-# ۳. مطمئن شو pillow و chromadb و sentence-transformers هستن (حذفشون نکن)
-# این‌ها رو عمداً حذف نمی‌کنیم چون Open WebUI بهشون نیاز داره
 RUN pip3 install pillow chromadb sentence-transformers --break-system-packages || true
 
-# ۴. پاک کردن کش‌های پایتون
 RUN rm -rf /root/.cache/pip && \
     find /app -name "*.pyc" -delete && \
     find /app -name "__pycache__" -type d -exec rm -rf {} + || true
 
-# ۵. کپی کردن اسکریپت
+# setup_openwebui.py رو کپی می‌کنیم ولی اجرا نمی‌کنیم
 COPY setup_openwebui.py /app/setup_openwebui.py
 
-# ۶. Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=240s --retries=10 \
   CMD curl -f http://localhost:8080/health || exit 1
 
-# ۷. اجرای uvicorn با محدودیت‌ها
+# فقط Open WebUI رو اجرا کن (بدون setup)
 CMD export WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-saman-super-secret-key-2026-change-me-please} && \
     export RAG_EMBEDDING_ENGINE=openai && \
     export RAG_EMBEDDING_MODEL=text-embedding-3-small && \
