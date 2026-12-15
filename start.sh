@@ -13,7 +13,7 @@ if [ -n "$RCLONE_CONFIG_CONTENT" ]; then
 fi
 
 # دانلود دیتابیس از گوگل درایو (اگر وجود داشته باشد)
-echo "[sync] Listing /app/backend/data:" && ls -la /app/backend/data && echo "[sync] Downloading webui.db from Google Drive..."
+echo "[sync] Listing /app/backend/data:" && ls -la /app/backend/data 2>&1 || true && echo "[sync] Downloading webui.db from Google Drive..."
 rclone copy gdrive1:openwebui/webui.db /app/backend/data/ 2>/dev/null || echo "[sync] No backup found."
 
 # حلقه آپلود دوره‌ای
