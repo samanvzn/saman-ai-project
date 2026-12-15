@@ -57,3 +57,5 @@ services:
         value: "false"
       - key: WEBUI_AUTH
         value: "True"
+      - key: ENABLE_PERSISTENT_CONFIG
+        value: "False"
