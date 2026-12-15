@@ -1,22 +1,37 @@
 #!/bin/bash
 set -e
 
+# پاک کردن دیتابیس‌های قدیمی محلی
 rm -f /app/backend/data/webui.db
 rm -f /app/backend/data/webui_new.db
-rm -f /webui.db
-rm -f /app/webui.db
-rm -f /app/backend/data/config.json
-rm -rf /app/backend/data/cache
-rm -rf /app/backend/data/vector_db
-rm -f /app/config.json
-mkdir -p /app/backend/data
+rm -f /webui.db /app/webui.db
+mkdir -p /app/backend/data ~/.config/rclone
+
+# تنظیم rclone
+if [ -n "$RCLONE_CONFIG_CONTENT" ]; then
+  echo "$RCLONE_CONFIG_CONTENT" > ~/.config/rclone/rclone.conf
+fi
+
+# دانلود دیتابیس از گوگل درایو (اگر وجود داشته باشد)
+echo "[sync] Downloading webui.db from Google Drive..."
+rclone copy gdrive1:openwebui/webui.db /app/backend/data/ 2>/dev/null || echo "[sync] No backup found."
+
+# حلقه آپلود دوره‌ای
+(
+  while true; do
+    sleep 120
+    if [ -f /app/backend/data/webui.db ]; then
+      rclone copy /app/backend/data/webui.db gdrive1:openwebui/ 2>/dev/null && echo "[sync] Uploaded webui.db"
+    fi
+  done
+) &
 
 export OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEY="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
-export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1,https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEYS="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e,freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
+export OPENAI_API_KEY="freellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
+export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1"
+export OPENAI_API_KEYS="کfreellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
 export RAG_OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
-export RAG_OPENAI_API_KEY="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
+export RAG_OPENAI_API_KEY="freellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
 export WEBUI_AUTH=true
 export WEB_CONCURRENCY=1
 export UVICORN_WORKERS=1
