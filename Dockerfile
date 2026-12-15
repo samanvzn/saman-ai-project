@@ -27,7 +27,7 @@ RUN rm -rf /root/.cache/pip && \
     find /app -name "*.pyc" -delete && \
     find /app -name "__pycache__" -type d -exec rm -rf {} + || true
 
-COPY setup_openwebui.py /app/setup_openwebui.py
+# COPY setup_openwebui.py removed
 
 
 # ست کردن کلیدها مستقیم در Dockerfile (مقادیر رو با کلیدهای واقعی خودت جایگزین کن)
