@@ -21,7 +21,7 @@ rclone copy gdrive1:openwebui/webui.db /app/backend/data/ 2>/dev/null || echo "[
   while true; do
     sleep 120
     if [ -f /app/backend/data/webui.db ]; then
-      mkdir -p /tmp/rclone_test && rclone copy /app/backend/data/webui.db gdrive1:openwebui/ --ignore-times 2>/dev/null && echo "[sync] Uploaded webui.db" || true
+      mkdir -p /tmp/rclone_test && rclone copy /app/backend/data/webui.db gdrive1:openwebui/ --ignore-times && echo "[sync] Uploaded webui.db" || echo "[sync] Upload FAILED"
     fi
   done
 ) &
