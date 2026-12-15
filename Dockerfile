@@ -31,19 +31,4 @@ RUN rm -rf /root/.cache/pip && \
 
 
 # ست کردن کلیدها مستقیم در Dockerfile (مقادیر رو با کلیدهای واقعی خودت جایگزین کن)
-CMD export WEBUI_SECRET_KEY="5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
-    export OAUTH_SESSION_TOKEN_ENCRYPTION_KEY="5oFLo7fFZ3KQ0jGvKxgoqOocARiNhxbQZkzLCNFj5U0=" && \
-    export RAG_EMBEDDING_ENGINE=openai && \
-    export RAG_EMBEDDING_MODEL=text-embedding-3-small && \
-    export RAG_OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL} && \
-    export RAG_OPENAI_API_KEY=${OPENAI_API_KEY} && \
-    export ENABLE_RAG_WEB_SEARCH=false && \
-    export ENABLE_RAG_LOCAL_WEB_FETCH=false && \
-    export RAG_EMBEDDING_AUTO_UPDATE=false && \
-    export ENABLE_LOCAL_MODELS=false && \
-    export ENABLE_OLLAMA_API=false && \
-    export VECTOR_DB=chroma && \
-    export WEBUI_AUTH=true && \
-    export WEB_CONCURRENCY=1 && \
-    export UVICORN_WORKERS=1 && \
-    rm -f /app/backend/data/webui.db && rm -rf /app/backend/data/* && mkdir -p /app/backend/data && uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
+CMD ["/app/start.sh"]
