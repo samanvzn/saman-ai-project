@@ -9,15 +9,22 @@ fi
 echo "[sync] Downloading freeapi.db from Google Drive..."
 rclone copy gdrive1:freellmapi/freeapi.db /app/data/ 2>/dev/null || echo "[sync] No backup found."
 
-upload_loop() {
+(
   while true; do
     sleep 120
     if [ -f /app/data/freeapi.db ]; then
       rclone copy /app/data/freeapi.db gdrive1:freellmapi/ 2>/dev/null && echo "[sync] Uploaded."
     fi
   done
-}
-upload_loop &
+) &
 
 echo "[sync] Starting FreeLLMAPI..."
-exec npm start
+cd /app || cd /usr/src/app || cd /
+if [ -f package.json ]; then
+  exec npm start
+else
+  echo "[sync] package.json not found in /app, listing dir:"
+  ls -la
+  # اجرای دستور پیش‌فرض ایمیج
+  exec /bin/sh -c "npm start" || exec node server.js || exec node dist/index.js || sleep 3600
+fi
