@@ -57,5 +57,5 @@ services:
         value: "false"
       - key: WEBUI_AUTH
         value: "True"
-      - key: ENABLE_PERSISTENT_CONFIG
-        value: "False"
+      - key: DATABASE_URL
+        value: sqlite:////app/backend/data/webui_new.db
