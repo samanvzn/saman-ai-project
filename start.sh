@@ -29,7 +29,7 @@ rclone copy gdrive1:openwebui/webui.db /app/backend/data/ 2>/dev/null || echo "[
 export OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
 export OPENAI_API_KEY="freellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
 export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEYS="کfreellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
+export OPENAI_API_KEYS="freellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
 export RAG_OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
 export RAG_OPENAI_API_KEY="freellmapi-607a463b99d20801a7460ed5d5f6f3a9bec273cec7182b30"
 export WEBUI_AUTH=true
