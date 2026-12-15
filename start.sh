@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -e -x
 
 # پاک کردن دیتابیس‌های قدیمی محلی
 rm -f /app/backend/data/webui.db
