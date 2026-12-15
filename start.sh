@@ -1,13 +1,16 @@
 #!/bin/bash
 set -e
 
-# پاک کردن دیتابیس قدیمی (که کلید قدیمی را نگه داشته)
+# پاک کردن هر دیتابیس/کانفیگ قدیمی
 rm -f /app/backend/data/webui.db
 rm -f /app/backend/data/webui_new.db
+rm -f /app/backend/data/config.json
 rm -rf /app/backend/data/cache
+rm -rf /app/backend/data/vector_db
+rm -f /app/config.json
 mkdir -p /app/backend/data
 
-# ست کردن کلید جدید به صورت مستقیم روی محیط
+# ست کردن کلید جدید روی محیط
 export OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
 export OPENAI_API_KEY="freellmapi-f8443c29821099c0db066795610c5bce474d5583d3d618d2"
 export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1"
