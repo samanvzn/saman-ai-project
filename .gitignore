@@ -1,3 +1,16 @@
 rclone.conf
 open-terminal-fly/rclone.conf
 rclone.conf
+
+# حساس - هرگز push نشود
+config.json
+github_tokens.json
+accounts.json
+decisions.log
+*.db
+*.sqlite
+*.db-journal
+.env
+*.log
+keep_alive.sh
+keep_alive.log
