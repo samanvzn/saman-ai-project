@@ -57,5 +57,3 @@ services:
         value: "false"
       - key: WEBUI_AUTH
         value: "True"
-      - key: DATABASE_URL
-        value: sqlite:////app/backend/data/webui_new.db
