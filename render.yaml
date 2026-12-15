@@ -12,11 +12,11 @@ services:
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
-        value: freellmapi-f8443c29821099c0db066795610c5bce474d5583d3d618d2
+        value: freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b
       - key: OPENAI_API_BASE_URLS
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEYS
-        value: freellmapi-f8443c29821099c0db066795610c5bce474d5583d3d618d2
+        value: freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b
       - key: GITHUB_TOKEN_HOOSHAI
         sync: false
       - key: GITHUB_TOKEN_AISASANAI
@@ -42,7 +42,7 @@ services:
       - key: RAG_OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: RAG_OPENAI_API_KEY
-        value: freellmapi-f8443c29821099c0db066795610c5bce474d5583d3d618d2
+        value: freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b
       - key: VECTOR_DB
         value: chroma
       - key: ENABLE_RAG_WEB_SEARCH
