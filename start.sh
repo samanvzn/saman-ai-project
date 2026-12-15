@@ -12,11 +12,11 @@ rm -f /app/config.json
 mkdir -p /app/backend/data
 
 export OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEY="freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b"
+export OPENAI_API_KEY="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
 export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1,https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEYS="freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b,freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b"
+export OPENAI_API_KEYS="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e,freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
 export RAG_OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
-export RAG_OPENAI_API_KEY="freellmapi-b93e2668f040c8d8b3601ca78e86b7e28f7692155ae5988b"
+export RAG_OPENAI_API_KEY="freellmapi-bc632f38e61afea357f7d4651a04e8649a70a6972ac2fe3e"
 export WEBUI_AUTH=true
 export WEB_CONCURRENCY=1
 export UVICORN_WORKERS=1
