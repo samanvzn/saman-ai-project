@@ -28,7 +28,7 @@ services:
       - key: RAG_OPENAI_API_KEY
         sync: false
       - key: VECTOR_DB
-        value: chroma
+        value: "none"
       - key: ENABLE_RAG_WEB_SEARCH
         value: "false"
       - key: ENABLE_RAG_LOCAL_WEB_FETCH
