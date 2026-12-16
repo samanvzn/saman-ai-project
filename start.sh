@@ -29,7 +29,7 @@ rclone lsd gdrive1: 2>&1 || echo "[sync] WARNING: Cannot access gdrive1"
 
 # ========== دانلود دیتابیس از Drive ==========
 echo "[sync] Downloading webui.db from Google Drive..."
-if rclone copy gdrive1:openwebui/webui.db "$DATA_DIR/" 2>&1; then
+if rclone copyto gdrive1:openwebui/webui.db "$DB_FILE" --checksum 2>&1; then
     echo "[sync] Download SUCCESS"
     ls -la "$DB_FILE" 2>&1 || true
 else
