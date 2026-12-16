@@ -31,7 +31,6 @@ RUN pip3 uninstall -y \
     pandas \
     pytest \
     isort \
-    black \
     onnxruntime \
     tokenizers \
     huggingface-hub \
@@ -39,7 +38,8 @@ RUN pip3 uninstall -y \
     accelerate \
     || true
 
-# نصب chromadb (سبک) — برای VECTOR_DB=chroma
+# نصب مجدد پکیج‌های ضروری Open WebUI (که به اشتباه حذف شده بودند)
+RUN pip3 install black --break-system-packages || true
 RUN pip3 install chromadb --break-system-packages || true
 
 # پاکسازی کش
