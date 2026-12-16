@@ -36,10 +36,10 @@ else
     echo "[sync] No backup found or download failed (starting fresh)"
 fi
 
-# ========== حلقه آپلود دوره‌ای ==========
+# ========== حلقه آپلود دوره‌ای (هر ۵ دقیقه برای کاهش مصرف حافظه) ==========
 (
   while true; do
-    sleep 120
+    sleep 300
     if [ -f "$DB_FILE" ]; then
       if command -v sqlite3 >/dev/null 2>&1; then
         sqlite3 "$DB_FILE" ".backup '/tmp/webui_backup.db'" 2>&1 && \
@@ -65,7 +65,14 @@ export WEB_CONCURRENCY=1
 export UVICORN_WORKERS=1
 export ENABLE_PERSISTENT_CONFIG=false
 
+# ========== کاهش مصرف حافظه ==========
+# غیرفعال کردن chromadb (باعث OOM می‌شود)
+export VECTOR_DB="none"
+export ENABLE_RAG_WEB_SEARCH=false
+export ENABLE_RAG_LOCAL_WEB_FETCH=false
+export RAG_EMBEDDING_AUTO_UPDATE=false
+export ENABLE_LOCAL_MODELS=false
+export ENABLE_OLLAMA_API=false
+
 # ========== اجرای Open WebUI ==========
-# مهم: از exec استفاده می‌کنیم تا uvicorn پروسه اصلی باشد
-# و Render آن را به عنوان سرویس اصلی بشناسد
 exec uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
