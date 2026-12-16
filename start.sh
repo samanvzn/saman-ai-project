@@ -36,19 +36,23 @@ else
     echo "[sync] No backup found or download failed (starting fresh)"
 fi
 
-# ========== حلقه آپلود دوره‌ای — هر ۱۰ دقیقه ==========
+# ========== حلقه آپلود دوره‌ای — هر ۲ دقیقه ==========
 (
   while true; do
-    sleep 600
+    sleep 120
+    echo "[sync] Checking for changes... $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [ -f "$DB_FILE" ]; then
       if command -v sqlite3 >/dev/null 2>&1; then
         sqlite3 "$DB_FILE" ".backup '/tmp/webui_backup.db'" 2>&1 && \
         rclone copy /tmp/webui_backup.db gdrive1:openwebui/ --checksum 2>&1 && \
         echo "[sync] Uploaded webui.db (snapshot)" || echo "[sync] Upload FAILED"
       else
+        echo "[sync] sqlite3 NOT FOUND"
         rclone copy "$DB_FILE" gdrive1:openwebui/ --checksum 2>&1 && \
         echo "[sync] Uploaded webui.db" || echo "[sync] Upload FAILED"
       fi
+    else
+      echo "[sync] DB file not found at $DB_FILE"
     fi
   done
 ) &
@@ -64,7 +68,6 @@ export UVICORN_WORKERS=1
 export ENABLE_PERSISTENT_CONFIG=false
 
 # ========== کاهش مصرف حافظه ==========
-# VECTOR_DB را حذف می‌کنیم تا Open WebUI از پیش‌فرض استفاده کند
 export ENABLE_RAG=false
 export ENABLE_RAG_WEB_SEARCH=false
 export ENABLE_RAG_LOCAL_WEB_FETCH=false
@@ -73,4 +76,7 @@ export ENABLE_LOCAL_MODELS=false
 export ENABLE_OLLAMA_API=false
 
 # ========== اجرای Open WebUI ==========
-exec uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
+echo "[start] Starting uvicorn..."
+uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 &
+UV_PID=$!
+wait $UV_PID
