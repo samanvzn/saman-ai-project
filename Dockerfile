@@ -17,7 +17,7 @@ RUN curl -fsSL https://github.com/rclone/rclone/releases/download/v1.76.0/rclone
     chmod +x /usr/local/bin/rclone && \
     rm -rf /tmp/rclone*
 
-# حذف پکیج‌های سنگین غیرضروری (کاهش حجم ایمیج)
+# حذف پکیج‌های سنگین (فقط torch و transformers و مدل‌های محلی)
 RUN pip3 uninstall -y \
     torch \
     torchvision \
@@ -32,7 +32,6 @@ RUN pip3 uninstall -y \
     pytest \
     isort \
     black \
-    chromadb \
     onnxruntime \
     tokenizers \
     huggingface-hub \
@@ -40,7 +39,10 @@ RUN pip3 uninstall -y \
     accelerate \
     || true
 
-# پاکسازی کش pip و فایل‌های موقت
+# نصب chromadb (سبک) — برای VECTOR_DB=chroma
+RUN pip3 install chromadb --break-system-packages || true
+
+# پاکسازی کش
 RUN rm -rf /root/.cache/pip && \
     rm -rf /root/.cache/huggingface && \
     rm -rf /root/.cache/torch && \
@@ -48,7 +50,7 @@ RUN rm -rf /root/.cache/pip && \
     find /app -name "*.pyc" -delete && \
     find /app -name "__pycache__" -type d -exec rm -rf {} + || true
 
-# حذف فایل‌های مدل‌های محلی (اگر وجود دارند)
+# حذف فایل‌های مدل‌های محلی
 RUN find /app -name "*.bin" -delete 2>/dev/null || true && \
     find /app -name "*.safetensors" -delete 2>/dev/null || true && \
     find /app -name "*.onnx" -delete 2>/dev/null || true
