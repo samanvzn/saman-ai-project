@@ -1,5 +1,4 @@
 #!/bin/bash
-set -x
 
 # ========== تنظیمات ==========
 DATA_DIR="/app/backend/data"
@@ -66,10 +65,7 @@ export WEB_CONCURRENCY=1
 export UVICORN_WORKERS=1
 export ENABLE_PERSISTENT_CONFIG=false
 
-# ========== اجرای Open WebUI با حلقه بی‌نهایت ==========
-while true; do
-    echo "[start] Starting uvicorn..."
-    uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1
-    echo "[start] uvicorn exited with code $?, restarting in 5 seconds..."
-    sleep 5
-done
+# ========== اجرای Open WebUI ==========
+# مهم: از exec استفاده می‌کنیم تا uvicorn پروسه اصلی باشد
+# و Render آن را به عنوان سرویس اصلی بشناسد
+exec uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1

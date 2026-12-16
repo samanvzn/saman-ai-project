@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: saman-open-webui
+    name: saman-ai-project
     env: docker
     dockerfilePath: ./Dockerfile
     plan: free
