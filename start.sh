@@ -36,7 +36,7 @@ else
     echo "[sync] No backup found or download failed (starting fresh)"
 fi
 
-# ========== حلقه آپلود دوره‌ای (هر ۵ دقیقه برای کاهش مصرف حافظه) ==========
+# ========== حلقه آپلود دوره‌ای در پس‌زمینه ==========
 (
   while true; do
     sleep 300
@@ -66,7 +66,6 @@ export UVICORN_WORKERS=1
 export ENABLE_PERSISTENT_CONFIG=false
 
 # ========== کاهش مصرف حافظه ==========
-# غیرفعال کردن chromadb (باعث OOM می‌شود)
 export VECTOR_DB="none"
 export ENABLE_RAG_WEB_SEARCH=false
 export ENABLE_RAG_LOCAL_WEB_FETCH=false
