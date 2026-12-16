@@ -6,32 +6,16 @@ services:
     plan: free
     envVars:
       - key: WEBUI_SECRET_KEY
-        value: _TShBAonwDnIt9BlJ4kfzxMC1U0TCHQ9zx3jfuNeepE=
+        sync: false
       - key: OAUTH_SESSION_TOKEN_ENCRYPTION_KEY
-        value: _TShBAonwDnIt9BlJ4kfzxMC1U0TCHQ9zx3jfuNeepE=
+        sync: false
       - key: OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEY
-        value: freellmapi-f0e6708739ebd69b97b4e29d0acfe23ebab7753cad86c082
+        sync: false
       - key: OPENAI_API_BASE_URLS
         value: https://saman-free-llm-api.onrender.com/v1
       - key: OPENAI_API_KEYS
-        value: freellmapi-f0e6708739ebd69b97b4e29d0acfe23ebab7753cad86c082
-      - key: GITHUB_TOKEN_HOOSHAI
-        sync: false
-      - key: GITHUB_TOKEN_AISASANAI
-        sync: false
-      - key: GITHUB_TOKEN_FARBOUDYARI
-        sync: false
-      - key: GITHUB_TOKEN_KARAVANTARIKH
-        sync: false
-      - key: GITHUB_TOKEN_CHINAFINDS
-        sync: false
-      - key: GITHUB_TOKEN_NAVGATA
-        sync: false
-      - key: GITHUB_TOKEN_SAREHABOUD
-        sync: false
-      - key: GITHUB_TOKEN_SHIBAAMIRI
         sync: false
       - key: RCLONE_CONFIG_CONTENT
         sync: false
@@ -42,7 +26,7 @@ services:
       - key: RAG_OPENAI_API_BASE_URL
         value: https://saman-free-llm-api.onrender.com/v1
       - key: RAG_OPENAI_API_KEY
-        value: freellmapi-f0e6708739ebd69b97b4e29d0acfe23ebab7753cad86c082
+        sync: false
       - key: VECTOR_DB
         value: chroma
       - key: ENABLE_RAG_WEB_SEARCH
@@ -59,3 +43,5 @@ services:
         value: "True"
       - key: ENABLE_PERSISTENT_CONFIG
         value: "False"
+      - key: DATA_DIR
+        value: /app/backend/data
