@@ -44,11 +44,11 @@ fi
     if [ -f "$DB_FILE" ]; then
       if command -v sqlite3 >/dev/null 2>&1; then
         sqlite3 "$DB_FILE" ".backup '/tmp/webui_backup.db'" 2>&1 && \
-        rclone copy /tmp/webui_backup.db gdrive1:openwebui/ --checksum 2>&1 && \
+        rclone copyto /tmp/webui_backup.db gdrive1:openwebui/webui.db --checksum 2>&1 && \
         echo "[sync] Uploaded webui.db (snapshot)" || echo "[sync] Upload FAILED"
       else
         echo "[sync] sqlite3 NOT FOUND"
-        rclone copy "$DB_FILE" gdrive1:openwebui/ --checksum 2>&1 && \
+        rclone copyto "$DB_FILE" gdrive1:openwebui/webui.db --checksum 2>&1 && \
         echo "[sync] Uploaded webui.db" || echo "[sync] Upload FAILED"
       fi
     else
