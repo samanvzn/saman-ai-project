@@ -1,0 +1,44 @@
+name: Test Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: 'Message to print'
+        required: true
+        default: 'Hello from GitHub Actions!'
+        type: string
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print message
+        run: |
+          echo "=========================================="
+          echo "  GitHub Actions Test"
+          echo "=========================================="
+          echo ""
+          echo "Message: ${{ inputs.message }}"
+          echo ""
+          echo "Runner: ${{ runner.os }}"
+          echo "Repository: ${{ github.repository }}"
+          echo "Actor: ${{ github.actor }}"
+          echo "Workflow: ${{ github.workflow }}"
+          echo "Run ID: ${{ github.run_id }}"
+          echo ""
+          echo "✅ Workflow executed successfully!"
+          echo "=========================================="
+
+      - name: Check environment
+        run: |
+          echo "Python: $(python3 --version 2>&1)"
+          echo "Git: $(git --version 2>&1)"
+          echo "Disk space: $(df -h / | tail -1)"
+          echo "Memory: $(free -h | head -2 | tail -1)"
+
+      - name: Test rclone
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
+          echo "✅ rclone installed successfully"
