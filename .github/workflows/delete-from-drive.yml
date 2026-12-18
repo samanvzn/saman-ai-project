@@ -1,0 +1,83 @@
+name: Delete File from Google Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_path:
+        description: 'File path in Google Drive (e.g., "openwebui/results/test.txt")'
+        required: true
+        type: string
+      confirm:
+        description: 'Type "DELETE" to confirm deletion'
+        required: true
+        type: string
+
+jobs:
+  delete-file:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout current repo
+        uses: actions/checkout@v4
+
+      - name: Install rclone
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
+
+      - name: Setup rclone config
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "${{ secrets.RCLONE_CONFIG_CONTENT }}" | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+          echo "✅ rclone config decoded from base64"
+
+      - name: Validate confirmation
+        run: |
+          if [ "${{ inputs.confirm }}" != "DELETE" ]; then
+            echo "❌ Confirmation failed: You must type DELETE to confirm"
+            exit 1
+          fi
+          echo "✅ Confirmation accepted"
+
+      - name: Check if file exists
+        run: |
+          FILE_PATH="gdrive1:${{ inputs.file_path }}"
+          echo "Checking if file exists: $FILE_PATH"
+          if rclone lsl "$FILE_PATH" 2>/dev/null; then
+            echo "✅ File found"
+            echo "FILE_EXISTS=true" >> $GITHUB_ENV
+          else
+            echo "❌ File not found: $FILE_PATH"
+            echo "FILE_EXISTS=false" >> $GITHUB_ENV
+          fi
+
+      - name: Delete file
+        if: env.FILE_EXISTS == 'true'
+        run: |
+          FILE_PATH="gdrive1:${{ inputs.file_path }}"
+          echo "Deleting: $FILE_PATH"
+          rclone delete "$FILE_PATH" 2>&1
+          echo "✅ File deleted successfully"
+
+      - name: Verify deletion
+        if: env.FILE_EXISTS == 'true'
+        run: |
+          FILE_PATH="gdrive1:${{ inputs.file_path }}"
+          echo "Verifying deletion: $FILE_PATH"
+          if rclone lsl "$FILE_PATH" 2>/dev/null; then
+            echo "❌ File still exists!"
+            exit 1
+          else
+            echo "✅ File confirmed deleted"
+          fi
+
+      - name: Print result
+        run: |
+          echo "=========================================="
+          echo "  🗑️ Delete File Result"
+          echo "=========================================="
+          echo ""
+          echo "File path: ${{ inputs.file_path }}"
+          echo "Status: ${{ env.FILE_EXISTS == 'true' && '✅ Deleted' || '❌ Not found' }}"
+          echo ""
+          echo "=========================================="
