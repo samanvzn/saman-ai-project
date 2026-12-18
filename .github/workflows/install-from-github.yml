@@ -1,0 +1,105 @@
+name: Install Code from GitHub
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_url:
+        description: 'GitHub repository URL to clone'
+        required: true
+        type: string
+      branch:
+        description: 'Branch to clone (default: main)'
+        required: false
+        default: 'main'
+        type: string
+      command:
+        description: 'Command to run after clone (e.g., "pip install -r requirements.txt")'
+        required: false
+        default: ''
+        type: string
+      output_name:
+        description: 'Output file name in Google Drive (e.g., "result.txt")'
+        required: false
+        default: 'result.txt'
+        type: string
+
+jobs:
+  install-and-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout current repo
+        uses: actions/checkout@v4
+
+      - name: Install rclone
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
+
+      - name: Setup rclone config
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "${{ secrets.RCLONE_CONFIG_CONTENT }}" > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+
+      - name: Clone target repository
+        run: |
+          echo "Cloning ${{ inputs.repo_url }} (branch: ${{ inputs.branch }})"
+          git clone --branch ${{ inputs.branch }} ${{ inputs.repo_url }} /tmp/target-repo
+          cd /tmp/target-repo
+          echo "✅ Cloned successfully"
+          ls -la
+
+      - name: Run command
+        if: inputs.command != ''
+        run: |
+          cd /tmp/target-repo
+          echo "Running: ${{ inputs.command }}"
+          eval "${{ inputs.command }}"
+          echo "✅ Command completed"
+
+      - name: Collect output
+        run: |
+          cd /tmp/target-repo
+          echo "=== Repository Info ===" > /tmp/output.txt
+          echo "Repo URL: ${{ inputs.repo_url }}" >> /tmp/output.txt
+          echo "Branch: ${{ inputs.branch }}" >> /tmp/output.txt
+          echo "Command: ${{ inputs.command }}" >> /tmp/output.txt
+          echo "" >> /tmp/output.txt
+          echo "=== Files ===" >> /tmp/output.txt
+          ls -la >> /tmp/output.txt
+          echo "" >> /tmp/output.txt
+          echo "=== Git Log (last 3) ===" >> /tmp/output.txt
+          git log --oneline -3 >> /tmp/output.txt
+          echo "" >> /tmp/output.txt
+          echo "=== Completed at ===" >> /tmp/output.txt
+          date -u >> /tmp/output.txt
+
+      - name: Upload to Google Drive
+        run: |
+          TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+          OUTPUT_PATH="gdrive1:openwebui/results/${TIMESTAMP}_${{ inputs.output_name }}"
+          echo "Uploading to: $OUTPUT_PATH"
+          rclone copyto /tmp/output.txt "$OUTPUT_PATH"
+          echo "✅ Uploaded successfully"
+
+      - name: Get shareable link
+        run: |
+          TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+          OUTPUT_PATH="gdrive1:openwebui/results/${TIMESTAMP}_${{ inputs.output_name }}"
+          LINK=$(rclone link "$OUTPUT_PATH")
+          echo "Shareable link: $LINK"
+          echo "LINK=$LINK" >> $GITHUB_ENV
+
+      - name: Print result
+        run: |
+          echo "=========================================="
+          echo "  ✅ Installation Complete"
+          echo "=========================================="
+          echo ""
+          echo "Repository: ${{ inputs.repo_url }}"
+          echo "Branch: ${{ inputs.branch }}"
+          echo "Command: ${{ inputs.command }}"
+          echo ""
+          echo "Shareable link: ${{ env.LINK }}"
+          echo ""
+          echo "=========================================="
