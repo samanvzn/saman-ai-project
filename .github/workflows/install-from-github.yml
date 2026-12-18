@@ -83,6 +83,7 @@ jobs:
           echo "✅ Uploaded successfully"
 
       - name: Get shareable link
+        continue-on-error: true
         run: |
           TIMESTAMP=$(date +%Y%m%d-%H%M%S)
           OUTPUT_PATH="gdrive1:openwebui/results/${TIMESTAMP}_${{ inputs.output_name }}"
