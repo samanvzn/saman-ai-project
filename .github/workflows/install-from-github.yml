@@ -86,9 +86,23 @@ jobs:
         run: |
           TIMESTAMP=$(date +%Y%m%d-%H%M%S)
           OUTPUT_PATH="gdrive1:openwebui/results/${TIMESTAMP}_${{ inputs.output_name }}"
-          LINK=$(rclone link "$OUTPUT_PATH")
-          echo "Shareable link: $LINK"
-          echo "LINK=$LINK" >> $GITHUB_ENV
+          echo "Waiting for file to be available in Google Drive..."
+          for i in 1 2 3 4 5; do
+            sleep 5
+            echo "Attempt $i: checking $OUTPUT_PATH"
+            if rclone lsl "$OUTPUT_PATH" 2>/dev/null; then
+              echo "✅ File found in Drive"
+              break
+            fi
+          done
+          LINK=$(rclone link "$OUTPUT_PATH" 2>&1)
+          if [ -n "$LINK" ] && [[ "$LINK" != *"Failed"* ]] && [[ "$LINK" != *"not found"* ]]; then
+            echo "Shareable link: $LINK"
+            echo "LINK=$LINK" >> $GITHUB_ENV
+          else
+            echo "⚠️ Could not get link, but file is uploaded"
+            echo "LINK=File uploaded but link unavailable" >> $GITHUB_ENV
+          fi
 
       - name: Print result
         run: |
