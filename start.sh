@@ -59,9 +59,7 @@ fi
 
 # ========== متغیرهای Open WebUI ==========
 export OPENAI_API_BASE_URL="https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEY="کلید_جدید_خود_را_اینجا_بگذارید"
 export OPENAI_API_BASE_URLS="https://saman-free-llm-api.onrender.com/v1"
-export OPENAI_API_KEYS="کلید_جدید_خود_را_اینجا_بگذارید"
 export WEBUI_AUTH=true
 export WEB_CONCURRENCY=1
 export UVICORN_WORKERS=1
@@ -80,5 +78,6 @@ echo "[start] Starting uvicorn..."
 uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 &
 UV_PID=$!
 wait $UV_PID
+
 
 
