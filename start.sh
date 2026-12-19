@@ -81,3 +81,4 @@ uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 &
 UV_PID=$!
 wait $UV_PID
 
+
