@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       file_path:
-        description: 'مسیر فایل محلی (در runner)'
+        description: 'مسیر فایل'
         required: true
         type: string
       drive_path:
-        description: 'مسیر مقصد در Drive (مثلاً openwebui/results/)'
+        description: 'مسیر مقصد در Drive'
         required: true
         type: string
       account:
@@ -28,13 +28,14 @@ jobs:
         run: |
           curl https://rclone.org/install.sh | sudo bash
 
-      - name: Write rclone config
+      - name: Write rclone config (base64 decode)
         env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
         run: |
           mkdir -p ~/.config/rclone
-          printf '%s\n' "$RCLONE_CONFIG_CONTENT" > ~/.config/rclone/rclone.conf
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
           chmod 600 ~/.config/rclone/rclone.conf
+          echo "first line: $(head -1 ~/.config/rclone/rclone.conf)"
 
       - name: Upload file
         id: upload
@@ -43,13 +44,11 @@ jobs:
           DRIVE_PATH="${{ github.event.inputs.drive_path }}"
           if [ ! -f "$FILE_PATH" ]; then
             echo "ERROR: File not found: $FILE_PATH"
-            echo "result=FAILED: file not found" >> $GITHUB_OUTPUT
             exit 1
           fi
           rclone copyto "$FILE_PATH" "gdrive1:${DRIVE_PATH}" --checksum
           echo "result=SUCCESS: uploaded to gdrive1:${DRIVE_PATH}" >> $GITHUB_OUTPUT
           echo "File size: $(stat -c%s "$FILE_PATH") bytes"
-          echo "Uploaded at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
       - name: Output result
         run: |
@@ -57,4 +56,3 @@ jobs:
           echo "- فایل: ${{ github.event.inputs.file_path }}" >> $GITHUB_STEP_SUMMARY
           echo "- مقصد: gdrive1:${{ github.event.inputs.drive_path }}" >> $GITHUB_STEP_SUMMARY
           echo "- نتیجه: ${{ steps.upload.outputs.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "- زمان: $(date -u)" >> $GITHUB_STEP_SUMMARY
