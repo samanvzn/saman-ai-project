@@ -1,0 +1,37 @@
+name: Run Command
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'Command to run'
+        required: true
+        type: string
+      approved:
+        description: 'Type APPROVE to confirm execution'
+        required: true
+        type: string
+      timeout:
+        description: 'Timeout in seconds'
+        required: false
+        default: '300'
+        type: string
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check approval
+        run: |
+          if [ "${{ inputs.approved }}" != "APPROVE" ]; then
+            echo "❌ Command not approved."
+            exit 1
+          fi
+          echo "✅ Command approved"
+
+      - name: Run command
+        timeout-minutes: 10
+        run: |
+          echo "Running: ${{ inputs.command }}"
+          eval "${{ inputs.command }}" 2>&1
+          echo "✅ Command completed"
