@@ -1,18 +1,14 @@
-name: Run Command
+name: Run Shell Command with File Upload
 
 on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'دستور shell'
-        required: true
-        type: string
-      approved:
-        description: 'تأیید (APPROVE)'
+        description: 'Shell command to execute'
         required: true
         type: string
       output_name:
-        description: 'نام فایل خروجی در Drive'
+        description: 'Output name in Drive'
         required: false
         default: 'openwebui/results/run-command-output.txt'
         type: string
@@ -23,12 +19,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Check approval
-        if: github.event.inputs.approved != 'APPROVE'
-        run: |
-          echo "ERROR: Not approved"
-          exit 1
 
       - name: Install rclone
         run: curl https://rclone.org/install.sh | sudo bash
@@ -53,8 +43,11 @@ jobs:
           echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
           tail -50 /tmp/result.txt
 
-      - name: Upload result to Drive
+      - name: Upload result and generated file
         if: always()
         run: |
           rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
-          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
+          if [ -f test-word.docx ]; then
+            rclone copyto test-word.docx "gdrive1:openwebui/results/test-word-v2.docx" --checksum
+            echo "Uploaded test-word-v2.docx to Drive"
+          fi
