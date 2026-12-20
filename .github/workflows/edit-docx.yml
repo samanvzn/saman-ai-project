@@ -26,6 +26,6 @@ jobs:
       - env:
           INPUT_FILE: ${{ github.event.inputs.input_file }}
         run: |
-          python3 -c "import re, os; from docx import Document; doc = Document(os.environ['INPUT_FILE']); [setattr(p, 'text', re.sub(r'(\s)(می|نمی)(\s)', r'\1\2\u200c', p.text)) for p in doc.paragraphs]; [setattr(p, 'text', re.sub(r'\bCCE\b', 'CCE', p.text)) for p in doc.paragraphs]; [setattr(p, 'text', re.sub(r'\bCEC\b', 'CEC', p.text)) for p in doc.paragraphs]; doc.save('valizadeh_edited.docx'); print('Edited')"
+          python3 -c "import re, os; from docx import Document; doc = Document(os.environ['INPUT_FILE']); zwnj = chr(0x200c); [setattr(p, 'text', re.sub(r'(\s)(می|نمی)(\s)', lambda m: m.group(1) + m.group(2) + zwnj, p.text)) for p in doc.paragraphs]; doc.save('valizadeh_edited.docx'); print('Edited')"
           rclone copyto valizadeh_edited.docx "gdrive1:${{ github.event.inputs.output_name }}" --checksum
-          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
+          echo "Uploaded"
