@@ -1,0 +1,37 @@
+name: PDF Auto
+on:
+  push:
+    paths:
+      - 'pdf-input.txt'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          pip install reportlab
+          curl https://rclone.org/install.sh | sudo bash
+      - name: Config
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - name: Generate
+        run: |
+          python3 -c "
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import A4
+c = canvas.Canvas('output.pdf', pagesize=A4)
+c.setFont('Helvetica', 14)
+with open('pdf-input.txt') as f:
+    y = 750
+    for line in f:
+        c.drawString(50, y, line.strip())
+        y -= 20
+c.save()
+print('PDF saved')
+"
+          rclone copyto output.pdf "gdrive1:openwebui/results/test-pdf2.pdf" --checksum
