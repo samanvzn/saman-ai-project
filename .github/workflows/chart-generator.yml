@@ -1,0 +1,54 @@
+name: Chart Generator
+"on":
+  workflow_dispatch:
+    inputs:
+      chart_type:
+        description: 'Chart type: scatter, line, bar'
+        required: true
+        type: string
+      data:
+        description: 'JSON data for chart'
+        required: true
+        type: string
+      title:
+        description: 'Chart title'
+        required: false
+        default: ''
+        type: string
+      xlabel:
+        description: 'X axis label'
+        required: false
+        default: ''
+        type: string
+      ylabel:
+        description: 'Y axis label'
+        required: false
+        default: ''
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: true
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install matplotlib
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          CHART_TYPE: ${{ github.event.inputs.chart_type }}
+          DATA: ${{ github.event.inputs.data }}
+          TITLE: ${{ github.event.inputs.title }}
+          XLABEL: ${{ github.event.inputs.xlabel }}
+          YLABEL: ${{ github.event.inputs.ylabel }}
+        run: |
+          python3 -c "import os, json; import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt; d = json.loads(os.environ['DATA']); ct = os.environ['CHART_TYPE']; fig, ax = plt.subplots(figsize=(8,6)); ax.scatter(d['x'], d['y']) if ct == 'scatter' else (ax.plot(d['x'], d['y']) if ct == 'line' else ax.bar(d['x'], d['y'])); ax.set_title(os.environ['TITLE']); ax.set_xlabel(os.environ['XLABEL']); ax.set_ylabel(os.environ['YLABEL']); plt.savefig('output.png', dpi=150, bbox_inches='tight'); print('chart saved')"
+          rclone copyto output.png "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
