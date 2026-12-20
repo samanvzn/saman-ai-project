@@ -1,0 +1,31 @@
+name: PDF Generator
+"on":
+  workflow_dispatch:
+    inputs:
+      text:
+        description: 'PDF text'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path'
+        required: true
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install reportlab arabic-reshaper python-bidi
+          curl https://rclone.org/install.sh | sudo bash
+          wget -q https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          PDF_TEXT: ${{ github.event.inputs.text }}
+        run: |
+          python3 -c "import os, arabic_reshaper; from bidi.algorithm import get_display; from reportlab.pdfgen import canvas; from reportlab.lib.pagesizes import A4; from reportlab.pdfbase import pdfmetrics; from reportlab.pdfbase.ttfonts import TTFont; pdfmetrics.registerFont(TTFont('Vazir', '/tmp/Vazirmatn-Regular.ttf')); c = canvas.Canvas('output.pdf', pagesize=A4); c.setFont('Vazir', 14); [c.drawString(50, 750-20*i, get_display(arabic_reshaper.reshape(line))) for i, line in enumerate(os.environ['PDF_TEXT'].splitlines())]; c.save(); print('PDF saved')"
+          rclone copyto output.pdf "gdrive1:${{ github.event.inputs.output_name }}" --checksum
