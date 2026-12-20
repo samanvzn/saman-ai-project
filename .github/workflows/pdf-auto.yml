@@ -8,30 +8,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install deps
-        run: |
+      - run: |
           pip install reportlab
           curl https://rclone.org/install.sh | sudo bash
-      - name: Write rclone config
-        env:
+      - env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
         run: |
           mkdir -p ~/.config/rclone
           echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
-      - name: Generate PDF
-        run: |
-          python3 -c "
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-c = canvas.Canvas('output.pdf', pagesize=A4)
-c.setFont('Helvetica', 14)
-y = 750
-for line in open('pdf-input.txt'):
-    c.drawString(50, y, line.strip())
-    y -= 20
-c.save()
-print('PDF saved')
-"
-          ls -la output.pdf
+      - run: |
+          python3 -c "from reportlab.pdfgen import canvas; from reportlab.lib.pagesizes import A4; c=canvas.Canvas('output.pdf', pagesize=A4); c.setFont('Helvetica',14); [c.drawString(50, 750-20*i, line.strip()) for i,line in enumerate(open('pdf-input.txt'))]; c.save(); print('PDF saved')"
           rclone copyto output.pdf "gdrive1:openwebui/results/test-pdf3.pdf" --checksum
-          echo "Uploaded to gdrive1:openwebui/results/test-pdf3.pdf"
