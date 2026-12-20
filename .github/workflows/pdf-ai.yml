@@ -1,0 +1,31 @@
+name: PDF AI
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: 'PDF text'
+        required: true
+        type: string
+      output_name:
+        description: 'Drive output path'
+        required: true
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install reportlab
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          PDF_TEXT: ${{ github.event.inputs.text }}
+        run: |
+          python3 -c "import os; from reportlab.pdfgen import canvas; from reportlab.lib.pagesizes import A4; c=canvas.Canvas('output.pdf', pagesize=A4); c.setFont('Helvetica',14); [c.drawString(50, 750-20*i, line) for i,line in enumerate(os.environ['PDF_TEXT'].splitlines())]; c.save(); print('PDF saved')"
+          rclone copyto output.pdf "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
