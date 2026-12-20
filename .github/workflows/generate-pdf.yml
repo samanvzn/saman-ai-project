@@ -1,0 +1,43 @@
+name: Generate PDF
+
+on:
+  workflow_dispatch:
+    inputs:
+      content:
+        description: 'متن سند'
+        required: true
+        type: string
+      output_name:
+        description: 'مسیر فایل در Drive'
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc texlive-xetex
+          curl https://rclone.org/install.sh | sudo bash
+
+      - name: Write rclone config
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+
+      - name: Generate and Upload PDF
+        env:
+          CONTENT: ${{ github.event.inputs.content }}
+        run: |
+          echo "$CONTENT" > input.md
+          pandoc input.md -o output.pdf --pdf-engine=xelatex
+          rclone copyto output.pdf "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Successfully uploaded to gdrive1:${{ github.event.inputs.output_name }}"
