@@ -2,18 +2,13 @@ name: Edit DOCX
 "on":
   workflow_dispatch:
     inputs:
-      input_path:
-        description: 'Drive path of input docx'
+      input_file:
+        description: 'Input docx file name in repo'
         required: true
         type: string
-      output_path:
-        description: 'Drive path of output docx'
+      output_name:
+        description: 'Output path in Drive'
         required: true
-        type: string
-      mode:
-        description: 'edit mode: cce_cec, halfspace, all'
-        required: false
-        default: 'all'
         type: string
 jobs:
   build:
@@ -29,31 +24,8 @@ jobs:
           mkdir -p ~/.config/rclone
           echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
       - env:
-          INPUT_PATH: ${{ github.event.inputs.input_path }}
-          OUTPUT_PATH: ${{ github.event.inputs.output_path }}
-          MODE: ${{ github.event.inputs.mode }}
+          INPUT_FILE: ${{ github.event.inputs.input_file }}
         run: |
-          rclone copyto "gdrive1:$INPUT_PATH" /tmp/input.docx
-          python3 -c "
-import os, re
-from docx import Document
-doc = Document('/tmp/input.docx')
-fixes = 0
-for p in doc.paragraphs:
-    t = p.text
-    if 'CEC' in t and ('کربنات' in t or 'آهک' in t or 'CCE' in t):
-        t = t.replace('CEC', 'CCE')
-        fixes += 1
-    if 'CCE' in t and ('ظرفیت تبادل' in t or 'کاتیونی' in t):
-        t = t.replace('CCE', 'CEC')
-        fixes += 1
-    t = re.sub(r'(\S) (\S)', r'\1\u200c\2', t)
-    if t != p.text:
-        for r in p.runs:
-            r.text = ''
-        p.add_run(t)
-doc.save('/tmp/output.docx')
-print('Fixed paragraphs:', fixes)
-"
-          rclone copyto /tmp/output.docx "gdrive1:$OUTPUT_PATH" --checksum
-          echo "Saved to gdrive1:$OUTPUT_PATH"
+          python3 -c "import re, os; from docx import Document; doc = Document(os.environ['INPUT_FILE']); [setattr(p, 'text', re.sub(r'(\s)(می|نمی)(\s)', r'\1\2\u200c', p.text)) for p in doc.paragraphs]; [setattr(p, 'text', re.sub(r'\bCCE\b', 'CCE', p.text)) for p in doc.paragraphs]; [setattr(p, 'text', re.sub(r'\bCEC\b', 'CEC', p.text)) for p in doc.paragraphs]; doc.save('valizadeh_edited.docx'); print('Edited')"
+          rclone copyto valizadeh_edited.docx "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
