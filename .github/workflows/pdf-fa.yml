@@ -1,15 +1,8 @@
 name: PDF FA
-"on":
-  workflow_dispatch:
-    inputs:
-      text:
-        description: 'PDF text'
-        required: true
-        type: string
-      output_name:
-        description: 'Drive output path'
-        required: true
-        type: string
+on:
+  push:
+    paths:
+      - 'pdf-fa-input.txt'
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,11 +17,9 @@ jobs:
         run: |
           mkdir -p ~/.config/rclone
           echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
-      - env:
-          PDF_TEXT: ${{ github.event.inputs.text }}
-        run: |
+      - run: |
           python3 -c "
-import os, arabic_reshaper
+import arabic_reshaper
 from bidi.algorithm import get_display
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
@@ -38,12 +29,12 @@ pdfmetrics.registerFont(TTFont('Vazir', '/tmp/Vazirmatn-Regular.ttf'))
 c = canvas.Canvas('output.pdf', pagesize=A4)
 c.setFont('Vazir', 14)
 y = 750
-for line in os.environ['PDF_TEXT'].splitlines():
-    reshaped = arabic_reshaper.reshape(line)
+for line in open('pdf-fa-input.txt'):
+    reshaped = arabic_reshaper.reshape(line.strip())
     bidi = get_display(reshaped)
     c.drawString(50, y, bidi)
     y -= 20
 c.save()
 print('PDF saved')
 "
-          rclone copyto output.pdf "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          rclone copyto output.pdf "gdrive1:openwebui/results/test-pdf-fa4.pdf" --checksum
