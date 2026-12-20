@@ -4,34 +4,57 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'Command to run'
+        description: 'دستور shell'
         required: true
         type: string
       approved:
-        description: 'Type APPROVE to confirm execution'
+        description: 'تأیید (APPROVE)'
         required: true
         type: string
-      timeout:
-        description: 'Timeout in seconds'
+      output_name:
+        description: 'نام فایل خروجی در Drive'
         required: false
-        default: '300'
+        default: 'openwebui/results/run-command-output.txt'
         type: string
 
 jobs:
   run:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Check approval
+        if: github.event.inputs.approved != 'APPROVE'
         run: |
-          if [ "${{ inputs.approved }}" != "APPROVE" ]; then
-            echo "❌ Command not approved."
-            exit 1
-          fi
-          echo "✅ Command approved"
+          echo "ERROR: Not approved"
+          exit 1
+
+      - name: Install rclone
+        run: curl https://rclone.org/install.sh | sudo bash
+
+      - name: Write rclone config
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
 
       - name: Run command
-        timeout-minutes: 10
+        id: run
         run: |
-          echo "Running: ${{ inputs.command }}"
-          eval "${{ inputs.command }}" 2>&1
-          echo "✅ Command completed"
+          set +e
+          CMD="${{ github.event.inputs.command }}"
+          echo "=== Running: $CMD ===" > /tmp/result.txt
+          bash -c "$CMD" >> /tmp/result.txt 2>&1
+          EXIT_CODE=$?
+          echo "=== Exit code: $EXIT_CODE ===" >> /tmp/result.txt
+          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+          tail -50 /tmp/result.txt
+
+      - name: Upload result to Drive
+        if: always()
+        run: |
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
