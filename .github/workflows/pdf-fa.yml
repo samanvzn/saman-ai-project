@@ -1,8 +1,7 @@
 name: PDF FA
 on:
-  push:
-    paths:
-      - 'pdf-fa-input.txt'
+  repository_dispatch:
+    types: [generate_pdf_fa]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,15 +10,18 @@ jobs:
       - run: |
           pip install reportlab arabic-reshaper python-bidi
           curl https://rclone.org/install.sh | sudo bash
-          wget https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
+          wget -q https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
       - env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
         run: |
           mkdir -p ~/.config/rclone
           echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
-      - run: |
+      - env:
+          PDF_TEXT: ${{ github.event.client_payload.text }}
+          OUTPUT_NAME: ${{ github.event.client_payload.output_name }}
+        run: |
           python3 -c "
-import arabic_reshaper
+import os, arabic_reshaper
 from bidi.algorithm import get_display
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
@@ -29,12 +31,12 @@ pdfmetrics.registerFont(TTFont('Vazir', '/tmp/Vazirmatn-Regular.ttf'))
 c = canvas.Canvas('output.pdf', pagesize=A4)
 c.setFont('Vazir', 14)
 y = 750
-for line in open('pdf-fa-input.txt'):
-    reshaped = arabic_reshaper.reshape(line.strip())
+for line in os.environ['PDF_TEXT'].splitlines():
+    reshaped = arabic_reshaper.reshape(line)
     bidi = get_display(reshaped)
     c.drawString(50, y, bidi)
     y -= 20
 c.save()
 print('PDF saved')
 "
-          rclone copyto output.pdf "gdrive1:openwebui/results/test-pdf-fa4.pdf" --checksum
+          rclone copyto output.pdf "gdrive1:${{ github.event.client_payload.output_name }}" --checksum
