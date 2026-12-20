@@ -1,0 +1,31 @@
+name: PNG Generator
+"on":
+  workflow_dispatch:
+    inputs:
+      text:
+        description: 'Text for image'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path'
+        required: true
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install matplotlib arabic-reshaper python-bidi
+          curl https://rclone.org/install.sh | sudo bash
+          wget -q https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          TEXT: ${{ github.event.inputs.text }}
+        run: |
+          python3 -c "import os, arabic_reshaper; from bidi.algorithm import get_display; import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt; from matplotlib import font_manager; font_manager.fontManager.addfont('/tmp/Vazirmatn-Regular.ttf'); prop = font_manager.FontProperties(fname='/tmp/Vazirmatn-Regular.ttf'); fig, ax = plt.subplots(figsize=(8,6)); ax.text(0.5, 0.5, get_display(arabic_reshaper.reshape(os.environ['TEXT'])), ha='center', va='center', fontproperties=prop, fontsize=20, wrap=True); ax.axis('off'); plt.savefig('output.png', dpi=150, bbox_inches='tight'); print('png saved')"
+          rclone copyto output.png "gdrive1:${{ github.event.inputs.output_name }}" --checksum
