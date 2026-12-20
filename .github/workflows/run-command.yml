@@ -1,4 +1,4 @@
-name: Run Command
+name: Run Shell Command
 
 on:
   workflow_dispatch:
