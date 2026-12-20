@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       content:
-        description: 'متن PDF'
+        description: 'PDF text content'
         required: true
         type: string
       output_name:
-        description: 'مسیر خروجی در Drive'
+        description: 'Output path in Drive'
         required: true
         type: string
 
@@ -19,7 +19,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install reportlab and rclone
+      - name: Install dependencies
         run: |
           pip install reportlab
           curl https://rclone.org/install.sh | sudo bash
