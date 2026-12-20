@@ -1,4 +1,4 @@
-name: Generate Word Doc
+name: Build and Upload Docx
 
 on:
   workflow_dispatch:
@@ -32,13 +32,20 @@ jobs:
           echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
           chmod 600 ~/.config/rclone/rclone.conf
 
-      - name: Generate and Upload Docx
+      - name: Generate Docx
+        env:
+          DOC_CONTENT: ${{ github.event.inputs.content }}
         run: |
           python3 -c "
+          import os
           import docx
           doc = docx.Document()
-          doc.add_paragraph('''${{ github.event.inputs.content }}''')
-          doc.save('doc.docx')
+          doc.add_paragraph(os.environ['DOC_CONTENT'])
+          doc.save('test-word.docx')
           "
-          rclone copyto doc.docx "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          ls -la test-word.docx
+
+      - name: Upload to Drive
+        run: |
+          rclone copyto test-word.docx "gdrive1:${{ github.event.inputs.output_name }}" --checksum
           echo "Successfully uploaded to gdrive1:${{ github.event.inputs.output_name }}"
