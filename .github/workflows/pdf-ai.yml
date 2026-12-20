@@ -16,8 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          pip install reportlab arabic-reshaper python-bidi
-          sudo apt-get update && sudo apt-get install -y fonts-dejavu
+          sudo apt-get update
+          sudo apt-get install -y fonts-vazirmatn
+          pip install weasyprint
           curl https://rclone.org/install.sh | sudo bash
       - env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
@@ -29,24 +30,12 @@ jobs:
         run: |
           python3 -c "
 import os
-import arabic_reshaper
-from bidi.algorithm import get_display
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-
-pdfmetrics.registerFont(TTFont('DejaVu', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))
-c = canvas.Canvas('output.pdf', pagesize=A4)
-c.setFont('DejaVu', 14)
-y = 750
-for line in os.environ['PDF_TEXT'].splitlines():
-    reshaped = arabic_reshaper.reshape(line)
-    bidi_text = get_display(reshaped)
-    c.drawString(50, y, bidi_text)
-    y -= 20
-c.save()
-print('PDF saved')
+html = f'''<html><head><style>
+@font-face {{ font-family: 'Vazirmatn'; src: url('file:///usr/share/fonts/truetype/vazirmatn/Vazirmatn-Regular.ttf'); }}
+body {{ font-family: 'Vazirmatn'; direction: rtl; font-size: 14px; padding: 20px; }}
+</style></head><body><pre style='white-space: pre-wrap; direction: rtl;'>{os.environ['PDF_TEXT']}</pre></body></html>'''
+open('input.html', 'w').write(html)
 "
+          python3 -m weasyprint input.html output.pdf
           rclone copyto output.pdf "gdrive1:${{ github.event.inputs.output_name }}" --checksum
           echo "Uploaded"
