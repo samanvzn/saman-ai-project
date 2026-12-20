@@ -1,0 +1,132 @@
+name: GitHub Search and Install
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: 'عبارت جستجو در GitHub (اختیاری)'
+        required: false
+        type: string
+      repo_url:
+        description: 'لینک مستقیم مخزن (اختیاری)'
+        required: false
+        type: string
+      command:
+        description: 'دستور نصب یا اجرا'
+        required: false
+        type: string
+        default: 'echo "No command"'
+      output_name:
+        description: 'نام فایل خروجی در Drive'
+        required: false
+        type: string
+        default: 'openwebui/results/github-search-result.txt'
+      account:
+        description: 'اکانت GitHub'
+        required: false
+        default: 'samanvzn'
+        type: string
+
+jobs:
+  search-and-install:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout current repo
+        uses: actions/checkout@v4
+
+      - name: Install rclone
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+
+      - name: Write rclone config
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+
+      - name: Resolve repository
+        id: resolve
+        run: |
+          QUERY="${{ github.event.inputs.query }}"
+          REPO_URL="${{ github.event.inputs.repo_url }}"
+
+          if [ -n "$REPO_URL" ]; then
+            echo "repo_url=$REPO_URL" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          if [ -z "$QUERY" ]; then
+            echo "ERROR: neither query nor repo_url provided"
+            exit 1
+          fi
+
+          RESP=$(curl -s -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/search/repositories?q=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$QUERY")&per_page=5")
+
+          echo "Search results:" > /tmp/search-results.txt
+          echo "$RESP" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)
+for item in d.get('items',[]):
+    print(item['full_name'], '|', item['html_url'], '|', item.get('description',''))
+" >> /tmp/search-results.txt
+
+          FIRST_URL=$(echo "$RESP" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)
+items=d.get('items',[])
+print(items[0]['html_url'] if items else '')
+")
+
+          if [ -z "$FIRST_URL" ]; then
+            echo "ERROR: no repository found for query: $QUERY"
+            exit 1
+          fi
+
+          echo "repo_url=$FIRST_URL" >> $GITHUB_OUTPUT
+          echo "--- Search results (top 5) ---"
+          cat /tmp/search-results.txt
+
+      - name: Clone target repository
+        run: |
+          REPO_URL="${{ steps.resolve.outputs.repo_url }}"
+          echo "Cloning: $REPO_URL"
+          git clone "$REPO_URL" /tmp/target-repo
+          cd /tmp/target-repo
+          echo "--- Default branch ---"
+          git branch -a
+          echo "--- Top-level files ---"
+          ls -la
+
+      - name: Run install command
+        id: run
+        run: |
+          set +e
+          CMD="${{ github.event.inputs.command }}"
+          echo "=== Running: $CMD ==="
+          cd /tmp/target-repo
+          bash -c "$CMD" > /tmp/result.txt 2>&1
+          EXIT_CODE=$?
+          echo "=== Exit code: $EXIT_CODE ===" >> /tmp/result.txt
+          echo "result=EXIT_CODE:$EXIT_CODE" >> $GITHUB_OUTPUT
+          echo "--- Output (last 40 lines) ---"
+          tail -40 /tmp/result.txt
+
+      - name: Upload result to Drive
+        if: always()
+        run: |
+          OUTPUT_NAME="${{ github.event.inputs.output_name }}"
+          rclone copyto /tmp/result.txt "gdrive1:${OUTPUT_NAME}" --checksum
+          echo "Uploaded to gdrive1:${OUTPUT_NAME}"
+
+      - name: Print result
+        if: always()
+        run: |
+          echo "### نتیجه جستجو و نصب" >> $GITHUB_STEP_SUMMARY
+          echo "- Query: ${{ github.event.inputs.query }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Repo: ${{ steps.resolve.outputs.repo_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Command: \`${{ github.event.inputs.command }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Output: gdrive1:${{ github.event.inputs.output_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Exit: ${{ steps.run.outputs.result }}" >> $GITHUB_STEP_SUMMARY
