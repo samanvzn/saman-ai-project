@@ -1,0 +1,59 @@
+name: Edit DOCX
+"on":
+  workflow_dispatch:
+    inputs:
+      input_path:
+        description: 'Drive path of input docx'
+        required: true
+        type: string
+      output_path:
+        description: 'Drive path of output docx'
+        required: true
+        type: string
+      mode:
+        description: 'edit mode: cce_cec, halfspace, all'
+        required: false
+        default: 'all'
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install python-docx
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          INPUT_PATH: ${{ github.event.inputs.input_path }}
+          OUTPUT_PATH: ${{ github.event.inputs.output_path }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          rclone copyto "gdrive1:$INPUT_PATH" /tmp/input.docx
+          python3 -c "
+import os, re
+from docx import Document
+doc = Document('/tmp/input.docx')
+fixes = 0
+for p in doc.paragraphs:
+    t = p.text
+    if 'CEC' in t and ('کربنات' in t or 'آهک' in t or 'CCE' in t):
+        t = t.replace('CEC', 'CCE')
+        fixes += 1
+    if 'CCE' in t and ('ظرفیت تبادل' in t or 'کاتیونی' in t):
+        t = t.replace('CCE', 'CEC')
+        fixes += 1
+    t = re.sub(r'(\S) (\S)', r'\1\u200c\2', t)
+    if t != p.text:
+        for r in p.runs:
+            r.text = ''
+        p.add_run(t)
+doc.save('/tmp/output.docx')
+print('Fixed paragraphs:', fixes)
+"
+          rclone copyto /tmp/output.docx "gdrive1:$OUTPUT_PATH" --checksum
+          echo "Saved to gdrive1:$OUTPUT_PATH"
