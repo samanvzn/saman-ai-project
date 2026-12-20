@@ -1,4 +1,4 @@
-name: Run Shell Command
+name: Run Command
 
 on:
   workflow_dispatch:
@@ -6,6 +6,11 @@ on:
       command:
         description: 'دستور shell'
         required: true
+        type: string
+      approved:
+        description: 'تأیید (APPROVE) - اختیاری'
+        required: false
+        default: 'APPROVE'
         type: string
       output_name:
         description: 'نام فایل خروجی در Drive'
@@ -47,7 +52,4 @@ jobs:
         if: always()
         run: |
           rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
-          if [ -f test-word.docx ]; then
-            rclone copyto test-word.docx "gdrive1:openwebui/results/test-word-v2.docx" --checksum
-          fi
           echo "Uploaded to gdrive1:${{ github.event.inputs.output_name }}"
