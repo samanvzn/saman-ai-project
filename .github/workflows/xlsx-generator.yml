@@ -1,0 +1,30 @@
+name: XLSX Generator
+"on":
+  workflow_dispatch:
+    inputs:
+      data:
+        description: 'JSON data (list of lists)'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path'
+        required: true
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install openpyxl
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          DATA: ${{ github.event.inputs.data }}
+        run: |
+          python3 -c "import os, json; from openpyxl import Workbook; wb = Workbook(); ws = wb.active; [ws.append(row) for row in json.loads(os.environ['DATA'])]; wb.save('output.xlsx'); print('xlsx saved')"
+          rclone copyto output.xlsx "gdrive1:${{ github.event.inputs.output_name }}" --checksum
