@@ -12,12 +12,12 @@ name: Image Designer
         default: ''
         type: string
       bg_color:
-        description: 'Background color (e.g. #1a1a2e)'
+        description: 'Background color'
         required: false
         default: '#1a1a2e'
         type: string
       text_color:
-        description: 'Text color (e.g. #ffffff)'
+        description: 'Text color'
         required: false
         default: '#ffffff'
         type: string
@@ -31,6 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
+          sudo apt-get update
+          sudo apt-get install -y libraqm0
           pip install Pillow arabic-reshaper python-bidi
           curl https://rclone.org/install.sh | sudo bash
           wget -q https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
@@ -45,5 +47,5 @@ jobs:
           BG: ${{ github.event.inputs.bg_color }}
           TC: ${{ github.event.inputs.text_color }}
         run: |
-          python3 -c "import os,arabic_reshaper; from bidi.algorithm import get_display; from PIL import Image, ImageDraw, ImageFont; bg=os.environ['BG']; tc=os.environ['TC']; img=Image.new('RGB',(1280,720),bg); d=ImageDraw.Draw(img); font=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 80); t=get_display(arabic_reshaper.reshape(os.environ['TEXT'])); d.text((640,300), t, font=font, fill=tc, anchor='mm'); sub=os.environ.get('SUBTEXT',''); font2=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 40); s=get_display(arabic_reshaper.reshape(sub)); d.text((640,450), s, font=font2, fill=tc, anchor='mm') if sub else None; img.save('/tmp/banner.png'); print('Banner saved')"
+          python3 -c "import os; from PIL import Image, ImageDraw, ImageFont; bg=os.environ['BG']; tc=os.environ['TC']; img=Image.new('RGB',(1280,720),bg); d=ImageDraw.Draw(img); font=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 80); d.text((640,300), os.environ['TEXT'], font=font, fill=tc, anchor='mm', direction='rtl', language='fa'); sub=os.environ.get('SUBTEXT',''); font2=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 40); d.text((640,450), sub, font=font2, fill=tc, anchor='mm', direction='rtl', language='fa') if sub else None; img.save('/tmp/banner.png'); print('Banner saved')"
           rclone copyto /tmp/banner.png "gdrive1:${{ github.event.inputs.output_name }}" --checksum
