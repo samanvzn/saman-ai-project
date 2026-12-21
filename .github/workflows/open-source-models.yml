@@ -1,0 +1,44 @@
+name: Open Source Models
+"on":
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model name (e.g. llama-3.3-70b-versatile, qwen/qwen-2.5-72b-instruct)'
+        required: true
+        type: string
+      provider:
+        description: 'Provider: groq | openrouter | cerebras | deepseek'
+        required: true
+        type: string
+      prompt:
+        description: 'Prompt text'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: false
+        default: 'openwebui/results/model-response.txt'
+        type: string
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          MODEL: ${{ github.event.inputs.model }}
+          PROVIDER: ${{ github.event.inputs.provider }}
+          PROMPT: ${{ github.event.inputs.prompt }}
+          GROQ_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CEREBRAS_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python3 -c "import os,json,urllib.request; m=os.environ['MODEL']; p=os.environ['PROVIDER']; pr=os.environ['PROMPT']; keys={'groq':('https://api.groq.com/openai/v1/chat/completions', os.environ.get('GROQ_KEY','')),'openrouter':('https://openrouter.ai/api/v1/chat/completions', os.environ.get('OPENROUTER_KEY','')),'cerebras':('https://api.cerebras.ai/v1/chat/completions', os.environ.get('CEREBRAS_KEY','')),'deepseek':('https://api.deepseek.com/v1/chat/completions', os.environ.get('DEEPSEEK_KEY',''))}; url,key=keys.get(p,('','')); data=json.dumps({'model':m,'messages':[{'role':'user','content':pr}]}).encode(); req=urllib.request.Request(url, data=data, headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'}); r=json.load(urllib.request.urlopen(req)); out=r.get('choices',[{}])[0].get('message',{}).get('content','ERROR: no content'); open('/tmp/result.txt','w').write(out); print('Done')"
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
