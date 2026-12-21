@@ -1,0 +1,42 @@
+name: Video Analyzer
+"on":
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Video URL (YouTube, Instagram, etc.)'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: false
+        default: 'openwebui/results/video-analysis.txt'
+        type: string
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install yt-dlp google-generativeai
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          URL: ${{ github.event.inputs.url }}
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/video && cd /tmp/video
+          echo "=== دانلود ویدئو (۶۰ ثانیه اول) ==="
+          yt-dlp -f "best[height<=480]" --download-sections "*0-60" -o "video.%(ext)s" "$URL" 2>&1 | tail -5 || true
+          echo "=== استخراج فریم‌ها (هر ۱۰ ثانیه) ==="
+          ffmpeg -i video.* -vf "fps=1/10" frame_%03d.jpg 2>&1 | tail -5 || true
+          ls -la
+          echo "=== تحلیل با Gemini ==="
+          python3 -c "import os,glob,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-2.5-flash'); files=sorted(glob.glob('frame_*.jpg')); print('Frames:', len(files)); content=['این فریم‌های یک ویدئو هستند. لطفاً محتوای ویدئو را به فارسی تحلیل کن: موضوع، نکات کلیدی، و توضیح کامل.'] + [{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in files[:6]]; r=model.generate_content(content); open('/tmp/result.txt','w').write('تحلیل ویدئو: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Analysis saved')"
+          echo "=== آپلود به Drive ==="
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
