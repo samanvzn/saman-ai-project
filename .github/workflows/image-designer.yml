@@ -1,0 +1,49 @@
+name: Image Designer
+"on":
+  workflow_dispatch:
+    inputs:
+      text:
+        description: 'Text to render in image'
+        required: true
+        type: string
+      subtext:
+        description: 'Subtitle text (optional)'
+        required: false
+        default: ''
+        type: string
+      bg_color:
+        description: 'Background color (e.g. #1a1a2e)'
+        required: false
+        default: '#1a1a2e'
+        type: string
+      text_color:
+        description: 'Text color (e.g. #ffffff)'
+        required: false
+        default: '#ffffff'
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: true
+        type: string
+jobs:
+  design:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install Pillow arabic-reshaper python-bidi
+          curl https://rclone.org/install.sh | sudo bash
+          wget -q https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -O /tmp/Vazirmatn-Regular.ttf
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          TEXT: ${{ github.event.inputs.text }}
+          SUBTEXT: ${{ github.event.inputs.subtext }}
+          BG: ${{ github.event.inputs.bg_color }}
+          TC: ${{ github.event.inputs.text_color }}
+        run: |
+          python3 -c "import os,arabic_reshaper; from bidi.algorithm import get_display; from PIL import Image, ImageDraw, ImageFont; bg=os.environ['BG']; tc=os.environ['TC']; img=Image.new('RGB',(1280,720),bg); d=ImageDraw.Draw(img); font=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 80); t=get_display(arabic_reshaper.reshape(os.environ['TEXT'])); d.text((640,300), t, font=font, fill=tc, anchor='mm'); sub=os.environ.get('SUBTEXT',''); font2=ImageFont.truetype('/tmp/Vazirmatn-Regular.ttf', 40); s=get_display(arabic_reshaper.reshape(sub)); d.text((640,450), s, font=font2, fill=tc, anchor='mm') if sub else None; img.save('/tmp/banner.png'); print('Banner saved')"
+          rclone copyto /tmp/banner.png "gdrive1:${{ github.event.inputs.output_name }}" --checksum
