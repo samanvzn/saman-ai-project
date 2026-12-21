@@ -1,0 +1,39 @@
+name: Ollama Run
+"on":
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Ollama model (llama3.2:3b, qwen2.5:3b, phi3:mini, gemma2:2b, llama3.2:1b)'
+        required: true
+        type: string
+      prompt:
+        description: 'Prompt text'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: false
+        default: 'openwebui/results/ollama-response.txt'
+        type: string
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          MODEL: ${{ github.event.inputs.model }}
+          PROMPT: ${{ github.event.inputs.prompt }}
+        run: |
+          ollama serve &
+          sleep 10
+          ollama pull "$MODEL"
+          python3 -c "import os,json,urllib.request; m=os.environ['MODEL']; p=os.environ['PROMPT']; data=json.dumps({'model':m,'prompt':p,'stream':False}).encode(); req=urllib.request.Request('http://localhost:11434/api/generate', data=data, headers={'Content-Type':'application/json'}); r=json.load(urllib.request.urlopen(req)); open('/tmp/result.txt','w').write(r.get('response','ERROR')); print('Done')"
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
