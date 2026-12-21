@@ -1,0 +1,66 @@
+name: Skill Manager
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'list | install | run'
+        required: true
+        type: string
+      repo_full_name:
+        description: 'owner/repo'
+        required: true
+        type: string
+      install_cmd:
+        description: 'Install command (optional)'
+        required: false
+        default: ''
+        type: string
+      run_cmd:
+        description: 'Run command (optional)'
+        required: false
+        default: ''
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: false
+        default: 'openwebui/results/skill-output.txt'
+        type: string
+jobs:
+  skill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          MODE: ${{ github.event.inputs.mode }}
+          REPO: ${{ github.event.inputs.repo_full_name }}
+          INSTALL_CMD: ${{ github.event.inputs.install_cmd }}
+          RUN_CMD: ${{ github.event.inputs.run_cmd }}
+        run: |
+          git clone "https://github.com/$REPO" /tmp/skill-repo || exit 1
+          cd /tmp/skill-repo
+          if [ "$MODE" = "list" ]; then
+            find . -name "SKILL.md" -o -name "*.skill.md" | head -20 > /tmp/result.txt
+            echo "--- محتوای SKILL.md ---" >> /tmp/result.txt
+            cat SKILL.md 2>/dev/null >> /tmp/result.txt || echo "SKILL.md وجود ندارد" >> /tmp/result.txt
+          elif [ "$MODE" = "install" ]; then
+            if [ -n "$INSTALL_CMD" ]; then
+              bash -c "$INSTALL_CMD" > /tmp/result.txt 2>&1
+            else
+              echo "نصب انجام شد (بدون دستور خاص)" > /tmp/result.txt
+            fi
+          elif [ "$MODE" = "run" ]; then
+            if [ -n "$RUN_CMD" ]; then
+              bash -c "$RUN_CMD" > /tmp/result.txt 2>&1
+            else
+              echo "دستور اجرا مشخص نشده" > /tmp/result.txt
+            fi
+          fi
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
+          echo "Skill operation $MODE completed"
