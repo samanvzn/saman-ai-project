@@ -1,0 +1,36 @@
+name: Web Research
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'fetch | search'
+        required: true
+        type: string
+      query:
+        description: 'URL (for fetch) or search query (for search)'
+        required: true
+        type: string
+      output_name:
+        description: 'Output path in Drive'
+        required: false
+        default: 'openwebui/results/web-research.txt'
+        type: string
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests beautifulsoup4 duckduckgo-search
+          curl https://rclone.org/install.sh | sudo bash
+      - env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONFIG_CONTENT" | base64 -d > ~/.config/rclone/rclone.conf
+      - env:
+          MODE: ${{ github.event.inputs.mode }}
+          QUERY: ${{ github.event.inputs.query }}
+        run: |
+          python3 -c "import os,requests; from bs4 import BeautifulSoup; m=os.environ['MODE']; q=os.environ['QUERY']; out=[]; (lambda r: (out.append('URL: '+q), out.append(''), [out.append(p) for p in [BeautifulSoup(r.text,'html.parser').get_text(separator=chr(10))[:8000]]]))(requests.get(q, timeout=30, headers={'User-Agent':'Mozilla/5.0'})) if m=='fetch' else (out.append('جستجو: '+q), out.append(''), [out.append(str(i)+'. '+x.get('title','')+chr(10)+x.get('href','')+chr(10)+x.get('body','')+chr(10)+'---') for i,x in enumerate(__import__('duckduckgo_search').DDGS().text(q, max_results=8),1)]) if m=='search' else out.append('mode not supported'); open('/tmp/result.txt','w').write(chr(10).join(out)); print('Done')"
+          rclone copyto /tmp/result.txt "gdrive1:${{ github.event.inputs.output_name }}" --checksum
