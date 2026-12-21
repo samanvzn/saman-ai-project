@@ -32,9 +32,9 @@ jobs:
         run: |
           mkdir -p /tmp/video && cd /tmp/video
           echo "=== دانلود ویدئو (۶۰ ثانیه اول) ==="
-          yt-dlp -f "best[height<=480]" --download-sections "*0-60" -o "video.%(ext)s" "$URL" 2>&1 | tail -5 || true
+          yt-dlp -f "bv*[height<=360]+ba" --merge-output-format mp4 --download-sections "*0-60" -o "video.mp4" "$URL" 2>&1 | tail -10
           echo "=== استخراج فریم‌ها (هر ۱۰ ثانیه) ==="
-          ffmpeg -i video.* -vf "fps=1/10" frame_%03d.jpg 2>&1 | tail -5 || true
+          ffmpeg -i video.mp4 -vf "fps=1/10" frame_%03d.jpg 2>&1 | tail -5
           ls -la
           echo "=== تحلیل با Gemini ==="
           python3 -c "import os,glob,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-2.5-flash'); files=sorted(glob.glob('frame_*.jpg')); print('Frames:', len(files)); content=['این فریم‌های یک ویدئو هستند. لطفاً محتوای ویدئو را به فارسی تحلیل کن: موضوع، نکات کلیدی، و توضیح کامل.'] + [{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in files[:6]]; r=model.generate_content(content); open('/tmp/result.txt','w').write('تحلیل ویدئو: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Analysis saved')"
