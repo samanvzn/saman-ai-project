@@ -1,0 +1,19 @@
+name: Diag Rclone
+"on":
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check rclone secret shape
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          echo "LEN: ${#RCLONE_CONF}"
+          echo "LINES: $(printf '%s' "$RCLONE_CONF" | wc -l)"
+          if printf '%s' "$RCLONE_CONF" | grep -q "gdrive1"; then echo "HAS_gdrive1: yes"; else echo "HAS_gdrive1: no"; fi
+          if printf '%s' "$RCLONE_CONF" | grep -q "\[gdrive1\]"; then echo "HAS_section_gdrive1: yes"; else echo "HAS_section_gdrive1: no"; fi
+          if printf '%s' "$RCLONE_CONF" | grep -q "type = drive"; then echo "HAS_type_drive: yes"; else echo "HAS_type_drive: no"; fi
+          if printf '%s' "$RCLONE_CONF" | grep -q "token"; then echo "HAS_token: yes"; else echo "HAS_token: no"; fi
+          echo "FIRST_CHAR: $(printf '%s' "$RCLONE_CONF" | head -c 1)"
+          echo "LAST_CHAR: $(printf '%s' "$RCLONE_CONF" | tail -c 1)"
