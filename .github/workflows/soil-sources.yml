@@ -87,7 +87,19 @@ jobs:
                   print("FETCH_JSON ERROR:", url[:100], str(e)[:150])
                   return None
 
-          # 1) ISRIC - use resourceTitleObject.default
+          def fetch_text(url, headers=None, timeout=30):
+              h = {"User-Agent": BROWSER_UA}
+              if headers:
+                  h.update(headers)
+              req = urllib.request.Request(url, headers=h)
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read().decode("utf-8", errors="ignore")
+              except Exception as e:
+                  print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
+                  return ""
+
+          # 1) ISRIC
           if "isric" in sources:
               try:
                   url = "https://data.isric.org/srv/api/search/records/_search"
@@ -117,31 +129,32 @@ jobs:
               except Exception as e:
                   print("ISRIC ERROR:", str(e)[:200])
 
-          # 2) FAO - AGRIS API
+          # 2) FAO - via DuckDuckGo HTML (site:fao.org) since API is blocked
           if "fao" in sources:
               try:
-                  url = "https://api.agris.fao.org/search"
-                  params = {"q": query, "limit": max_results}
-                  full = url + "?" + urllib.parse.urlencode(params)
-                  data = fetch_json(full)
-                  if data:
-                      records = data.get("results", []) or data.get("records", []) or data.get("data", [])
-                      if isinstance(records, dict):
-                          records = records.get("records", [])
-                      for r in records[:max_results]:
-                          title = r.get("title", "") or r.get("dc.title", "")
-                          if isinstance(title, dict):
-                              title = title.get("en", str(title))
-                          results["items"].append({
-                              "source": "FAO-AGRIS",
-                              "title": str(title)[:300],
-                              "url": r.get("url", "") or r.get("link", ""),
-                          })
-                      print("FAO-AGRIS hits:", len(records))
+                  q = urllib.parse.quote(f"site:fao.org soils {query}")
+                  url = f"https://html.duckduckgo.com/html/?q={q}"
+                  html = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
+                  print("FAO search html len:", len(html))
+                  # Extract result links and titles
+                  links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+                  count = 0
+                  for href, title_html in links[:max_results]:
+                      title = re.sub(r"<[^>]+>", "", title_html).strip()
+                      title = re.sub(r"\s+", " ", title)
+                      if not title:
+                          continue
+                      results["items"].append({
+                          "source": "FAO",
+                          "title": title[:300],
+                          "url": href,
+                      })
+                      count += 1
+                  print("FAO hits:", count)
               except Exception as e:
                   print("FAO ERROR:", str(e)[:200])
 
-          # 3) USDA
+          # 3) USDA - correct mapunit query
           if "usda" in sources:
               try:
                   url = "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
@@ -151,26 +164,23 @@ jobs:
                   req = urllib.request.Request(url, data=data, headers={"User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded"})
                   with urllib.request.urlopen(req, timeout=30) as r:
                       txt = r.read().decode("utf-8", errors="ignore")
-                  print("USDA response (first 500):", txt[:500])
+                  print("USDA response (first 300):", txt[:300])
                   try:
                       j = json.loads(txt)
                       rows = j.get("Table") if isinstance(j, dict) else None
                       if rows:
                           for row in rows[:max_results]:
+                              mukey = row[0] if len(row) > 0 else ""
+                              muname = row[1] if len(row) > 1 else ""
                               results["items"].append({
                                   "source": "USDA-NRCS",
-                                  "title": f"USDA MapUnit: {row}",
-                                  "url": "https://sdmdataaccess.sc.egov.usda.gov/",
+                                  "title": f"{muname} (mukey {mukey})",
+                                  "url": f"https://sdmdataaccess.sc.egov.usda.gov/",
+                                  "mukey": mukey,
                               })
-                  except Exception:
-                      pass
-                  if not any(it.get("source") == "USDA-NRCS" for it in results["items"]):
-                      results["items"].append({
-                          "source": "USDA-NRCS",
-                          "title": f"USDA SDM query: {query}",
-                          "url": "https://sdmdataaccess.sc.egov.usda.gov/",
-                          "note": txt[:500],
-                      })
+                      print("USDA rows:", len(rows) if rows else 0)
+                  except Exception as e:
+                      print("USDA parse error:", str(e)[:150])
               except Exception as e:
                   print("USDA ERROR:", str(e)[:200])
 
