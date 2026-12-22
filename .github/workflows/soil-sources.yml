@@ -62,7 +62,7 @@ jobs:
       - name: Run soil sources search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re
+          import os, json, urllib.request, urllib.parse, re, html as html_lib
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
@@ -99,6 +99,20 @@ jobs:
                   print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
                   return ""
 
+          def decode_ddg(url):
+              # DuckDuckGo redirect: //duckduckgo.com/l/?uddg=<encoded>&rut=...
+              if "uddg=" in url:
+                  try:
+                      qs = urllib.parse.urlparse(url).query
+                      params = urllib.parse.parse_qs(qs)
+                      if "uddg" in params:
+                          return urllib.parse.unquote(params["uddg"][0])
+                  except Exception:
+                      pass
+              if url.startswith("//"):
+                  return "https:" + url
+              return url
+
           # 1) ISRIC
           if "isric" in sources:
               try:
@@ -129,58 +143,66 @@ jobs:
               except Exception as e:
                   print("ISRIC ERROR:", str(e)[:200])
 
-          # 2) FAO - via DuckDuckGo HTML (site:fao.org) since API is blocked
+          # 2) FAO - DuckDuckGo site:fao.org + decode redirect
           if "fao" in sources:
               try:
                   q = urllib.parse.quote(f"site:fao.org soils {query}")
                   url = f"https://html.duckduckgo.com/html/?q={q}"
-                  html = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
-                  print("FAO search html len:", len(html))
-                  # Extract result links and titles
-                  links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+                  page = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
+                  print("FAO search html len:", len(page))
+                  links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
                   count = 0
                   for href, title_html in links[:max_results]:
                       title = re.sub(r"<[^>]+>", "", title_html).strip()
-                      title = re.sub(r"\s+", " ", title)
+                      title = html_lib.unescape(re.sub(r"\s+", " ", title))
                       if not title:
                           continue
+                      real_url = decode_ddg(href)
                       results["items"].append({
                           "source": "FAO",
                           "title": title[:300],
-                          "url": href,
+                          "url": real_url,
                       })
                       count += 1
                   print("FAO hits:", count)
               except Exception as e:
                   print("FAO ERROR:", str(e)[:200])
 
-          # 3) USDA - correct mapunit query
+          # 3) USDA - robust mapunit query; broaden if first returns empty
           if "usda" in sources:
               try:
                   url = "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
-                  sql = f"SELECT TOP {max_results} mu.mukey, mu.muname FROM mapunit mu WHERE mu.muname LIKE '%{query}%'"
-                  body = {"query": sql, "format": "JSON"}
-                  data = urllib.parse.urlencode(body).encode()
-                  req = urllib.request.Request(url, data=data, headers={"User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded"})
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      txt = r.read().decode("utf-8", errors="ignore")
-                  print("USDA response (first 300):", txt[:300])
-                  try:
-                      j = json.loads(txt)
-                      rows = j.get("Table") if isinstance(j, dict) else None
-                      if rows:
-                          for row in rows[:max_results]:
-                              mukey = row[0] if len(row) > 0 else ""
-                              muname = row[1] if len(row) > 1 else ""
-                              results["items"].append({
-                                  "source": "USDA-NRCS",
-                                  "title": f"{muname} (mukey {mukey})",
-                                  "url": f"https://sdmdataaccess.sc.egov.usda.gov/",
-                                  "mukey": mukey,
-                              })
-                      print("USDA rows:", len(rows) if rows else 0)
-                  except Exception as e:
-                      print("USDA parse error:", str(e)[:150])
+                  # Try full query first; then fallback to first word (soil / carbon / etc)
+                  queries = [
+                      f"SELECT TOP {max_results} mu.mukey, mu.muname FROM mapunit mu WHERE mu.muname LIKE '%{query}%'",
+                      f"SELECT TOP {max_results} mu.mukey, mu.muname FROM mapunit mu WHERE mu.muname LIKE '%{query.split()[0] if query.split() else query}%'",
+                  ]
+                  rows = []
+                  for sql in queries:
+                      body = {"query": sql, "format": "JSON"}
+                      data_bytes = urllib.parse.urlencode(body).encode()
+                      req = urllib.request.Request(url, data=data_bytes, headers={"User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded"})
+                      try:
+                          with urllib.request.urlopen(req, timeout=30) as r:
+                              txt = r.read().decode("utf-8", errors="ignore")
+                          print("USDA sql:", sql[:120], "=>", txt[:200])
+                          j = json.loads(txt)
+                          rows = j.get("Table") if isinstance(j, dict) else None
+                          if rows:
+                              break
+                      except Exception as e:
+                          print("USDA try error:", str(e)[:150])
+                  if rows:
+                      for row in rows[:max_results]:
+                          mukey = row[0] if len(row) > 0 else ""
+                          muname = row[1] if len(row) > 1 else ""
+                          results["items"].append({
+                              "source": "USDA-NRCS",
+                              "title": f"{muname} (mukey {mukey})",
+                              "url": "https://sdmdataaccess.sc.egov.usda.gov/",
+                              "mukey": mukey,
+                          })
+                  print("USDA rows:", len(rows) if rows else 0)
               except Exception as e:
                   print("USDA ERROR:", str(e)[:200])
 
