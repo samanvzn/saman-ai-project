@@ -87,20 +87,7 @@ jobs:
                   print("FETCH_JSON ERROR:", url[:100], str(e)[:150])
                   return None
 
-          def fetch_text(url, headers=None, timeout=30):
-              h = {"User-Agent": BROWSER_UA}
-              if headers:
-                  h.update(headers)
-              req = urllib.request.Request(url, headers=h)
-              try:
-                  with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return r.read().decode("utf-8", errors="ignore")
-              except Exception as e:
-                  print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
-                  return ""
-
           def decode_ddg(url):
-              # DuckDuckGo redirect: //duckduckgo.com/l/?uddg=<encoded>&rut=...
               if "uddg=" in url:
                   try:
                       qs = urllib.parse.urlparse(url).query
@@ -143,36 +130,34 @@ jobs:
               except Exception as e:
                   print("ISRIC ERROR:", str(e)[:200])
 
-          # 2) FAO - DuckDuckGo site:fao.org + decode redirect
+          # 2) FAO - CKAN API at data.apps.fao.org (stable, returns 200)
           if "fao" in sources:
               try:
-                  q = urllib.parse.quote(f"site:fao.org soils {query}")
-                  url = f"https://html.duckduckgo.com/html/?q={q}"
-                  page = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
-                  print("FAO search html len:", len(page))
-                  links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
-                  count = 0
-                  for href, title_html in links[:max_results]:
-                      title = re.sub(r"<[^>]+>", "", title_html).strip()
-                      title = html_lib.unescape(re.sub(r"\s+", " ", title))
-                      if not title:
-                          continue
-                      real_url = decode_ddg(href)
-                      results["items"].append({
-                          "source": "FAO",
-                          "title": title[:300],
-                          "url": real_url,
-                      })
-                      count += 1
-                  print("FAO hits:", count)
+                  url = "https://data.apps.fao.org/catalog/api/3/action/package_search"
+                  params = {"q": query, "rows": max_results}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  data = fetch_json(full)
+                  if data and data.get("success"):
+                      pkgs = data.get("result", {}).get("results", [])
+                      for p in pkgs[:max_results]:
+                          title = p.get("title", "") or p.get("name", "")
+                          pid = p.get("id", "") or p.get("name", "")
+                          results["items"].append({
+                              "source": "FAO",
+                              "title": str(title)[:300],
+                              "url": f"https://data.apps.fao.org/catalog/dataset/{pid}",
+                              "id": pid,
+                          })
+                      print("FAO hits:", len(pkgs))
+                  else:
+                      print("FAO: no data / not success")
               except Exception as e:
                   print("FAO ERROR:", str(e)[:200])
 
-          # 3) USDA - robust mapunit query; broaden if first returns empty
+          # 3) USDA - robust mapunit query
           if "usda" in sources:
               try:
                   url = "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
-                  # Try full query first; then fallback to first word (soil / carbon / etc)
                   queries = [
                       f"SELECT TOP {max_results} mu.mukey, mu.muname FROM mapunit mu WHERE mu.muname LIKE '%{query}%'",
                       f"SELECT TOP {max_results} mu.mukey, mu.muname FROM mapunit mu WHERE mu.muname LIKE '%{query.split()[0] if query.split() else query}%'",
