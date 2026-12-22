@@ -1,0 +1,182 @@
+name: References Formatter
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_path:
+        description: "مسیر فایل docx یا txt حاوی منابع خام در Drive"
+        required: true
+        default: "openwebui/results/references-raw.docx"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+      style:
+        description: "سبک رفرنس: apa یا vancouver"
+        required: false
+        default: "apa"
+      language:
+        description: "زبان: fa یا en یا auto"
+        required: false
+        default: "auto"
+      model:
+        description: "نام مدل Gemini"
+        required: false
+        default: "gemini-3.8-flash"
+jobs:
+  format-references:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install python-docx google-generativeai
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Download file from Drive
+        run: |
+          mkdir -p work
+          rclone copy "gdrive1:${{ github.event.inputs.drive_path }}" work/ --progress
+          ls -la work/
+
+      - name: Run references formatter
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF2'
+          import os, glob, json, re, sys
+          from docx import Document
+          import google.generativeai as genai
+
+          api_key = os.environ.get("GEMINI_API_KEY", "")
+          if not api_key:
+              print("ERROR: GEMINI_API_KEY not set")
+              sys.exit(1)
+          genai.configure(api_key=api_key)
+
+          style = "${{ github.event.inputs.style }}".strip().lower() or "apa"
+          language = "${{ github.event.inputs.language }}".strip().lower()
+          model_name = "${{ github.event.inputs.model }}".strip() or "gemini-3.8-flash"
+
+          files = glob.glob("work/*.docx") + glob.glob("work/*.txt")
+          if not files:
+              print("ERROR: no docx/txt found")
+              sys.exit(1)
+          src = files[0]
+          print("Source:", src)
+          print("Style:", style, "| Language:", language, "| Model:", model_name)
+
+          lines = []
+          if src.lower().endswith(".docx"):
+              doc = Document(src)
+              for p in doc.paragraphs:
+                  for ln in p.text.split("\n"):
+                      if ln.strip():
+                          lines.append(ln.strip())
+          else:
+              with open(src, "r", encoding="utf-8", errors="ignore") as f:
+                  for ln in f.read().split("\n"):
+                      if ln.strip():
+                          lines.append(ln.strip())
+
+          print("Raw lines:", len(lines))
+          if not lines:
+              print("ERROR: no lines found")
+              sys.exit(1)
+
+          if language == "auto":
+              sample = " ".join(lines[:5])
+              fa_chars = sum(1 for ch in sample if "\u0600" <= ch <= "\u06FF")
+              en_chars = sum(1 for ch in sample if ch.isascii() and ch.isalpha())
+              language = "fa" if fa_chars >= en_chars else "en"
+              print("Detected language:", language)
+
+          style_full = "APA 7th edition" if style == "apa" else "Vancouver"
+
+          system_prompt = (
+              f"You are an expert academic reference editor. "
+              f"Given a list of raw references (one per line), format EACH reference in {style_full} style. "
+              f"Preserve all bibliographic details. Keep the original order. "
+              f"Output a JSON array of strings like: [\"formatted ref 1\", \"formatted ref 2\", ...]. "
+              f"Return ONLY the JSON array, no extra text."
+          )
+
+          model = genai.GenerativeModel(model_name)
+          formatted = []
+          try:
+              resp = model.generate_content(system_prompt + "\n\nRAW REFERENCES:\n" + "\n".join(lines))
+              raw = resp.text.strip()
+              print("Gemini raw (first 300):", raw[:300])
+              m = re.search(r"\[.*\]", raw, re.S)
+              if m:
+                  formatted = json.loads(m.group(0))
+              if not isinstance(formatted, list) or not formatted:
+                  formatted = lines
+          except Exception as e:
+              print("Gemini error:", str(e)[:200])
+              formatted = lines
+
+          print("Formatted count:", len(formatted))
+
+          # Build output docx
+          out_doc = Document()
+          out_doc.add_heading(f"References ({style.upper()})", level=1)
+          for ref in formatted:
+              out_doc.add_paragraph(str(ref))
+
+          base = os.path.splitext(os.path.basename(src))[0]
+          out_name = f"{base}-references-{style}.docx"
+          out_doc.save("work/" + out_name)
+          print("Saved:", out_name)
+
+          log_lines = []
+          log_lines.append("References Formatter Report")
+          log_lines.append("Source: " + src)
+          log_lines.append("Style: " + style)
+          log_lines.append("Language: " + language)
+          log_lines.append("Raw lines: " + str(len(lines)))
+          log_lines.append("Formatted: " + str(len(formatted)))
+          log_lines.append("=" * 40)
+          for i, ref in enumerate(formatted, 1):
+              log_lines.append(f"[{i}] {ref}")
+
+          with open("work/references-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(log_lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "*-references-*.docx" --include "references-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
