@@ -1,0 +1,183 @@
+name: Humanizer
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_path:
+        description: "مسیر فایل docx در Drive"
+        required: true
+        default: "openwebui/results/cce-cec-test.docx"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+      language:
+        description: "زبان: fa یا en یا auto"
+        required: false
+        default: "auto"
+      model:
+        description: "نام مدل Gemini"
+        required: false
+        default: "gemini-3.8-flash"
+jobs:
+  humanize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install python-docx google-generativeai
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Download docx from Drive
+        run: |
+          mkdir -p work
+          rclone copy "gdrive1:${{ github.event.inputs.drive_path }}" work/ --progress
+          ls -la work/
+
+      - name: Run humanizer
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF2'
+          import os, glob, json, re, sys
+          from docx import Document
+          import google.generativeai as genai
+
+          api_key = os.environ.get("GEMINI_API_KEY", "")
+          if not api_key:
+              print("ERROR: GEMINI_API_KEY not set")
+              sys.exit(1)
+          genai.configure(api_key=api_key)
+
+          language = "${{ github.event.inputs.language }}".strip().lower()
+          model_name = "${{ github.event.inputs.model }}".strip() or "gemini-3.8-flash"
+
+          files = glob.glob("work/*.docx")
+          if not files:
+              print("ERROR: no docx found")
+              sys.exit(1)
+          src = files[0]
+          print("Source:", src)
+          print("Model:", model_name, "| Language:", language)
+
+          doc = Document(src)
+          paragraphs = [p.text for p in doc.paragraphs]
+          non_empty = [t for t in paragraphs if t.strip()]
+          print("Paragraphs:", len(paragraphs), "| Non-empty:", len(non_empty))
+
+          if not non_empty:
+              print("ERROR: no text to humanize")
+              sys.exit(1)
+
+          # Detect language if auto
+          if language == "auto":
+              sample = "\n".join(non_empty[:5])
+              fa_chars = sum(1 for ch in sample if "\u0600" <= ch <= "\u06FF")
+              en_chars = sum(1 for ch in sample if ch.isascii() and ch.isalpha())
+              language = "fa" if fa_chars >= en_chars else "en"
+              print("Detected language:", language)
+
+          if language == "fa":
+              system_prompt = (
+                  "تو یک ویراستار متخصص متن فارسی هستی. متن زیر را «هیومنایز» کن: "
+                  "آن را طبیعی، روان و شبیه نوشته یک انسان بنویس. "
+                  "الگوهای رایج هوش مصنوعی (تکرار ساختارها، جملات کلیشه‌ای، لحن بیش‌ازحد رسمی یا تبلیغاتی) را حذف کن. "
+                  "معنا و اطلاعات تخصصی را حفظ کن. طول متن را تا حد ممکن نزدیک به متن اصلی نگه دار. "
+                  "خروجی را فقط به صورت JSON با این ساختار بده: "
+                  "{\"humanized\": \"متن نهایی\"}. هیچ توضیح اضافه ننویس."
+              )
+          else:
+              system_prompt = (
+                  "You are an expert English editor. Humanize the following text: "
+                  "make it natural, fluent, and human-sounding. "
+                  "Remove typical AI patterns (repetitive structures, generic phrasing, overly formal or promotional tone). "
+                  "Preserve meaning and technical information. Keep length close to the original. "
+                  "Return ONLY JSON like this: "
+                  "{\"humanized\": \"final text\"}. No extra commentary."
+              )
+
+          model = genai.GenerativeModel(model_name)
+
+          # Process paragraph by paragraph
+          log_lines = []
+          log_lines.append("Humanizer Report")
+          log_lines.append("Source: " + src)
+          log_lines.append("Model: " + model_name)
+          log_lines.append("Language: " + language)
+          log_lines.append("Paragraphs: " + str(len(paragraphs)))
+          log_lines.append("=" * 40)
+
+          changed = 0
+          for i, p in enumerate(doc.paragraphs):
+              text = p.text
+              if not text.strip():
+                  continue
+              try:
+                  resp = model.generate_content(
+                      system_prompt + "\n\nTEXT:\n" + text
+                  )
+                  raw = resp.text.strip()
+                  m = re.search(r"\{.*\}", raw, re.S)
+                  new_text = text
+                  if m:
+                      try:
+                          obj = json.loads(m.group(0))
+                          new_text = obj.get("humanized", text) or text
+                      except Exception as e:
+                          print(f"[{i}] JSON parse error:", e)
+                  if new_text and new_text != text:
+                      p.text = new_text
+                      changed += 1
+                      log_lines.append(f"[{i}] CHANGED")
+              except Exception as e:
+                  log_lines.append(f"[{i}] ERROR: {str(e)[:120]}")
+                  print(f"[{i}] ERROR:", str(e)[:200])
+
+          log_lines.append("=" * 40)
+          log_lines.append("Changed paragraphs: " + str(changed))
+
+          out_name = os.path.splitext(os.path.basename(src))[0] + "-humanized.docx"
+          doc.save("work/" + out_name)
+          print("Saved:", out_name)
+
+          with open("work/humanize-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(log_lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "*-humanized.docx" --include "humanize-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
