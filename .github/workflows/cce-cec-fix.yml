@@ -30,7 +30,8 @@ jobs:
         run: |
           curl https://rclone.org/install.sh | sudo bash
           mkdir -p ~/.config/rclone
-          echo "${{ secrets.RCLONE_CONFIG }}" > ~/.config/rclone/rclone.conf
+          echo "${{ secrets.RCLONE_CONFIG_CONTENT }}" > ~/.config/rclone/rclone.conf
+          rclone listremotes
 
       - name: Download docx from Drive
         run: |
@@ -64,7 +65,6 @@ jobs:
           full_text = "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
           print("Paragraphs:", len(doc.paragraphs), "Chars:", len(full_text))
 
-          # Detect context lines mentioning CEC or CCE
           candidates = []
           for i, p in enumerate(doc.paragraphs):
               t = p.text
@@ -73,7 +73,6 @@ jobs:
 
           print("Candidate paragraphs:", len(candidates))
 
-          # Ask Gemini to decide which are wrong and what to replace
           prompt = (
               "You are a soil science editor. In soil science texts:\n"
               "- CEC = Cation Exchange Capacity (meq/100g), a soil chemical property.\n"
@@ -91,7 +90,6 @@ jobs:
           raw = resp.text.strip()
           print("Gemini raw:", raw[:500])
 
-          # Extract JSON array
           m = re.search(r"\[.*\]", raw, re.S)
           changes = []
           if m:
