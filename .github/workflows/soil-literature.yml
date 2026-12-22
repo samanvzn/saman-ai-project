@@ -1,0 +1,313 @@
+name: Soil Literature
+"on":
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "عبارت جستجو (مثل soil organic carbon)"
+        required: true
+        default: "soil organic carbon"
+      max_papers:
+        description: "حداکثر تعداد مقاله"
+        required: false
+        default: "5"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+      language:
+        description: "زبان هیومنایز: auto / fa / en"
+        required: false
+        default: "auto"
+      model:
+        description: "نام مدل Gemini"
+        required: false
+        default: "gemini-3.8-flash"
+jobs:
+  soil-literature:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests python-docx google-generativeai pypdf reportlab
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Run soil literature
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF2'
+          import os, json, re, sys, io, urllib.request, urllib.parse
+          from docx import Document
+          from docx.shared import RGBColor
+          from docx.enum.text import WD_COLOR_INDEX
+          import google.generativeai as genai
+          from pypdf import PdfReader
+          from reportlab.lib.pagesizes import A4
+          from reportlab.pdfgen import canvas
+          from reportlab.lib.units import mm
+
+          query = "${{ github.event.inputs.query }}".strip()
+          max_papers = int("${{ github.event.inputs.max_papers }}".strip() or "5")
+          language = "${{ github.event.inputs.language }}".strip().lower()
+          model_name = "${{ github.event.inputs.model }}".strip() or "gemini-3.8-flash"
+
+          print("Query:", query, "| max:", max_papers, "| model:", model_name)
+
+          api_key = os.environ.get("GEMINI_API_KEY", "")
+          if not api_key:
+              print("ERROR: GEMINI_API_KEY not set")
+              sys.exit(1)
+          genai.configure(api_key=api_key)
+
+          BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+          def fetch_json(url, timeout=30):
+              req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "application/json"})
+              with urllib.request.urlopen(req, timeout=timeout) as r:
+                  return json.loads(r.read().decode("utf-8", errors="ignore"))
+
+          def abstract_from_inverted(inv):
+              if not inv:
+                  return ""
+              pos = []
+              for word, idxs in inv.items():
+                  for i in idxs:
+                      pos.append((i, word))
+              pos.sort()
+              return " ".join(w for _, w in pos)
+
+          # 1) OpenAlex search
+          url = "https://api.openalex.org/works"
+          params = {"search": query, "per-page": max_papers, "mailto": "saman@example.com"}
+          full = url + "?" + urllib.parse.urlencode(params)
+          data = fetch_json(full)
+          works = data.get("results", []) if data else []
+          print("OpenAlex works:", len(works))
+
+          papers = []
+          for w in works[:max_papers]:
+              title = w.get("title", "") or ""
+              doi = w.get("doi", "") or ""
+              year = w.get("publication_year", "")
+              abstract = abstract_from_inverted(w.get("abstract_inverted_index"))
+              oa = w.get("open_access", {}) or {}
+              oa_url = oa.get("oa_url", "") or ""
+              papers.append({
+                  "title": title,
+                  "doi": doi,
+                  "year": year,
+                  "abstract": abstract,
+                  "oa_url": oa_url,
+              })
+              print("Paper:", title[:80], "| doi:", doi, "| oa:", bool(oa_url))
+
+          if not papers:
+              print("ERROR: no papers found")
+              sys.exit(1)
+
+          if language == "auto":
+              sample = " ".join([p["title"] + " " + p["abstract"] for p in papers[:3]])
+              fa_chars = sum(1 for ch in sample if "\u0600" <= ch <= "\u06FF")
+              en_chars = sum(1 for ch in sample if ch.isascii() and ch.isalpha())
+              language = "fa" if fa_chars >= en_chars else "en"
+              print("Detected language:", language)
+
+          if language == "fa":
+              system_prompt = (
+                  "تو یک ویراستار متخصص متن علمی فارسی هستی. متن زیر را «هیومنایز» و «پارافریز» کن: "
+                  "آن را طبیعی، روان و شبیه نوشته یک انسان بنویس. "
+                  "الگوهای رایج هوش مصنوعی را حذف کن. "
+                  "معنا و اطلاعات تخصصی را حفظ کن. "
+                  "خروجی را فقط به صورت JSON با این ساختار بده: "
+                  "{\"text\": \"متن نهایی\"}. هیچ توضیح اضافه ننویس."
+              )
+          else:
+              system_prompt = (
+                  "You are an expert academic editor. Humanize and paraphrase the following text: "
+                  "make it natural, fluent, and human-sounding. "
+                  "Remove typical AI patterns. "
+                  "Preserve meaning and technical information. "
+                  "Return ONLY JSON: {\"text\": \"final text\"}. No extra commentary."
+              )
+
+          model = genai.GenerativeModel(model_name)
+
+          def extract_text_from_pdf_bytes(pdf_bytes):
+              try:
+                  reader = PdfReader(io.BytesIO(pdf_bytes))
+                  parts = []
+                  for page in reader.pages[:5]:
+                      parts.append(page.extract_text() or "")
+                  return "\n".join(parts).strip()
+              except Exception as e:
+                  print("PDF extract error:", str(e)[:150])
+                  return ""
+
+          def download_bytes(url):
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.read()
+              except Exception as e:
+                  print("Download error:", url[:80], str(e)[:120])
+                  return b""
+
+          # 2) Process each paper: get text (OA PDF or abstract), humanize
+          processed = []
+          for p in papers:
+              raw_text = ""
+              if p["oa_url"]:
+                  pdf_bytes = download_bytes(p["oa_url"])
+                  if pdf_bytes[:4] == b"%PDF":
+                      raw_text = extract_text_from_pdf_bytes(pdf_bytes)
+                      print("OA PDF text len:", len(raw_text))
+              if not raw_text:
+                  raw_text = p["abstract"]
+                  print("Fallback to abstract len:", len(raw_text))
+              if not raw_text:
+                  print("No text for paper, skipping:", p["title"][:60])
+                  continue
+              raw_text = raw_text[:4000]  # keep manageable
+              try:
+                  resp = model.generate_content(system_prompt + "\n\nTEXT:\n" + raw_text)
+                  raw = resp.text.strip()
+                  m = re.search(r"\{.*\}", raw, re.S)
+                  humanized = raw_text
+                  if m:
+                      try:
+                          obj = json.loads(m.group(0))
+                          humanized = obj.get("text", raw_text) or raw_text
+                      except Exception as e:
+                          print("JSON parse error:", e)
+                  processed.append({
+                      "title": p["title"],
+                      "doi": p["doi"],
+                      "year": p["year"],
+                      "url": p["doi"] if p["doi"] else p["oa_url"],
+                      "original": raw_text,
+                      "humanized": humanized,
+                  })
+                  print("Humanized len:", len(humanized))
+              except Exception as e:
+                  print("Gemini error:", str(e)[:200])
+                  processed.append({
+                      "title": p["title"],
+                      "doi": p["doi"],
+                      "year": p["year"],
+                      "url": p["doi"] if p["doi"] else p["oa_url"],
+                      "original": raw_text,
+                      "humanized": raw_text,
+                  })
+
+          if not processed:
+              print("ERROR: no papers processed")
+              sys.exit(1)
+
+          # 3) Build DOCX with yellow highlight + link
+          os.makedirs("work", exist_ok=True)
+          doc = Document()
+          doc.add_heading("Soil Literature — " + query, level=1)
+          for i, item in enumerate(processed, 1):
+              doc.add_heading(f"{i}. {item['title']}", level=2)
+              para = doc.add_paragraph()
+              run = para.add_run(item["humanized"])
+              run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+              doc.add_paragraph("🔗 " + item["url"])
+              doc.add_paragraph("—" * 20)
+          docx_path = "work/soil-literature.docx"
+          doc.save(docx_path)
+          print("Saved:", docx_path)
+
+          # 4) Build PDF with yellow highlight + link (simple)
+          pdf_path = "work/soil-literature.pdf"
+          c = canvas.Canvas(pdf_path, pagesize=A4)
+          width, height = A4
+          y = height - 20*mm
+          c.setFont("Helvetica", 9)
+          c.drawString(15*mm, y, "Soil Literature — " + query)
+          y -= 8*mm
+          for i, item in enumerate(processed, 1):
+              lines = [f"{i}. {item['title']}"]
+              text = item["humanized"]
+              # wrap text
+              words = text.split()
+              line = ""
+              for w in words:
+                  if len(line) + len(w) > 100:
+                      lines.append(line)
+                      line = w + " "
+                  else:
+                      line += w + " "
+              if line:
+                  lines.append(line)
+              lines.append("Link: " + item["url"])
+              lines.append("")
+              for ln in lines:
+                  if y < 20*mm:
+                      c.showPage()
+                      c.setFont("Helvetica", 9)
+                      y = height - 20*mm
+                  # highlight yellow by drawing rect then text
+                  c.setFillColorRGB(1, 1, 0.7)
+                  c.rect(15*mm, y-1*mm, min(len(ln)*1.8*mm, width-30*mm), 4*mm, fill=1, stroke=0)
+                  c.setFillColorRGB(0, 0, 0)
+                  c.drawString(15*mm, y, ln[:110])
+                  y -= 5*mm
+              y -= 3*mm
+          c.save()
+          print("Saved:", pdf_path)
+
+          # 5) Report
+          lines = []
+          lines.append("Soil Literature Report")
+          lines.append("Query: " + query)
+          lines.append("Model: " + model_name)
+          lines.append("Language: " + language)
+          lines.append("Papers processed: " + str(len(processed)))
+          lines.append("=" * 40)
+          for i, item in enumerate(processed, 1):
+              lines.append(f"[{i}] {item['title']}")
+              lines.append(f"    DOI/URL: {item['url']}")
+              lines.append(f"    Year: {item['year']}")
+          with open("work/soil-literature-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "soil-literature.docx" --include "soil-literature.pdf" --include "soil-literature-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
