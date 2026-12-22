@@ -32,8 +32,8 @@ jobs:
           OUTPUT_NAME: ${{ github.event.inputs.output_name }}
         run: |
           mkdir -p /tmp/video && cd /tmp/video
-          echo "=== دانلود ویدئو ==="
-          yt-dlp -f "bv*[height<=360]+ba" --merge-output-format mp4 --download-sections "*0-60" -o "video.mp4" "$URL" 2>&1 | tail -15
+          echo "=== دانلود ویدئو (H.264/avc1) ==="
+          yt-dlp -f "bv*[vcodec^=avc1][height<=360]+ba[acodec^=mp4a]" --merge-output-format mp4 --download-sections "*0-60" -o "video.mp4" "$URL" 2>&1 | tail -15
           ls -la /tmp/video/
           echo "=== آپلود ویدئو به Drive ==="
           rclone copyto /tmp/video/video.mp4 "gdrive1:${OUTPUT_NAME}.mp4" --checksum || true
