@@ -62,7 +62,7 @@ jobs:
       - name: Run soil sources search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, time, re
+          import os, json, urllib.request, urllib.parse, re
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
@@ -74,16 +74,16 @@ jobs:
 
           results = {"query": query, "sources": sources, "items": []}
 
-          def fetch(url, headers=None, timeout=30):
-              req = urllib.request.Request(url, headers=headers or {"User-Agent": "saman-ai/1.0"})
+          def fetch(url, headers=None, timeout=30, follow=True):
+              req = urllib.request.Request(url, headers=headers or {"User-Agent": "Mozilla/5.0 (compatible; saman-ai/1.0)"})
               try:
                   with urllib.request.urlopen(req, timeout=timeout) as r:
                       return r.read().decode("utf-8", errors="ignore")
               except Exception as e:
-                  print("FETCH ERROR:", url[:80], str(e)[:120])
+                  print("FETCH ERROR:", url[:100], str(e)[:150])
                   return ""
 
-          # ISRIC - GeoNetwork metadata search
+          # 1) ISRIC - use SoilGrids API (works, free) for properties by point; for metadata search use GeoNetwork with redirect
           if "isric" in sources:
               try:
                   url = "https://data.isric.org/geonetwork/srv/api/search/records/_search"
@@ -91,9 +91,21 @@ jobs:
                       "query": {"query_string": {"query": query}},
                       "size": max_results
                   }).encode()
-                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "saman-ai/1.0"})
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+                  # Follow redirect manually
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as r:
+                          data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  except urllib.error.HTTPError as he:
+                      if he.code in (301, 302, 307, 308):
+                          loc = he.headers.get("Location", "")
+                          print("ISRIC redirect to:", loc)
+                          if loc:
+                              req2 = urllib.request.Request(loc, data=body, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+                              with urllib.request.urlopen(req2, timeout=30) as r:
+                                  data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                      else:
+                          raise
                   hits = data.get("hits", {}).get("hits", [])
                   for h in hits[:max_results]:
                       src = h.get("_source", {})
@@ -110,60 +122,81 @@ jobs:
               except Exception as e:
                   print("ISRIC ERROR:", str(e)[:200])
 
-          # USDA-NRCS SDM Data Access - basic query
-          if "usda" in sources:
-              try:
-                  url = "https://sdmdataaccess.nrcs.usda.gov/Tabular/post.rest"
-                  # Use a simple area query for demonstration
-                  body = {
-                      "query": f"SELECT TOP {max_results} areasymbol, areaname FROM legend WHERE areaname LIKE '%{query}%'",
-                      "format": "JSON"
-                  }
-                  data = urllib.parse.urlencode(body).encode()
-                  req = urllib.request.Request(url, data=data, headers={"User-Agent": "saman-ai/1.0", "Content-Type": "application/x-www-form-urlencoded"})
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      txt = r.read().decode("utf-8", errors="ignore")
-                  print("USDA response (first 300):", txt[:300])
-                  results["items"].append({
-                      "source": "USDA-NRCS",
-                      "title": f"USDA SDM query: {query}",
-                      "url": "https://sdmdataaccess.nrcs.usda.gov/",
-                      "note": txt[:500],
-                  })
-              except Exception as e:
-                  print("USDA ERROR:", str(e)[:200])
-
-          # FAO - via simple web search using DuckDuckGo HTML
+          # 2) FAO - use FAO Open Knowledge Repository API
           if "fao" in sources:
               try:
-                  q = urllib.parse.quote(f"site:fao.org soils {query}")
-                  url = f"https://html.duckduckgo.com/html/?q={q}"
-                  html = fetch(url)
-                  links = re.findall(r'result__a" href="([^"]+)"[^>]*>([^<]+)<', html)
-                  for href, title in links[:max_results]:
+                  url = "https://openknowledge.fao.org/server/api/discover/search/objects"
+                  params = {"query": query, "size": max_results}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  req = urllib.request.Request(full, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  objs = data.get("_embedded", {}).get("searchResult", {}).get("_embedded", {}).get("objects", [])
+                  for o in objs[:max_results]:
+                      idx = o.get("_embedded", {}).get("indexableObject", {})
+                      title = idx.get("name", "") or idx.get("dc.title", "")
+                      handle = idx.get("handle", "")
                       results["items"].append({
                           "source": "FAO",
-                          "title": title.strip()[:300],
-                          "url": href,
+                          "title": str(title)[:300],
+                          "url": f"https://openknowledge.fao.org/handle/{handle}" if handle else "https://openknowledge.fao.org/",
+                          "handle": handle,
                       })
-                  print("FAO hits:", len(links))
+                  print("FAO hits:", len(objs))
               except Exception as e:
                   print("FAO ERROR:", str(e)[:200])
 
-          # ESDAC - via simple web search
+          # 3) USDA - correct endpoint is sdmdataaccess.sc.egov.usda.gov
+          if "usda" in sources:
+              try:
+                  url = "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
+                  sql = f"SELECT TOP {max_results} areasymbol, areaname FROM legend WHERE areaname LIKE '%{query}%'"
+                  body = {"query": sql, "format": "JSON"}
+                  data = urllib.parse.urlencode(body).encode()
+                  req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/x-www-form-urlencoded"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      txt = r.read().decode("utf-8", errors="ignore")
+                  print("USDA response (first 400):", txt[:400])
+                  try:
+                      j = json.loads(txt)
+                      rows = j.get("Table") if isinstance(j, dict) else None
+                      if rows:
+                          for row in rows[:max_results]:
+                              results["items"].append({
+                                  "source": "USDA-NRCS",
+                                  "title": f"USDA Legend: {row}",
+                                  "url": "https://sdmdataaccess.sc.egov.usda.gov/",
+                              })
+                  except Exception:
+                      pass
+                  if not any(it.get("source") == "USDA-NRCS" for it in results["items"]):
+                      results["items"].append({
+                          "source": "USDA-NRCS",
+                          "title": f"USDA SDM query: {query}",
+                          "url": "https://sdmdataaccess.sc.egov.usda.gov/",
+                          "note": txt[:500],
+                      })
+              except Exception as e:
+                  print("USDA ERROR:", str(e)[:200])
+
+          # 4) ESDAC - use EU Open Data Portal CKAN API
           if "esdac" in sources:
               try:
-                  q = urllib.parse.quote(f"site:esdac.jrc.ec.europa.eu {query}")
-                  url = f"https://html.duckduckgo.com/html/?q={q}"
-                  html = fetch(url)
-                  links = re.findall(r'result__a" href="([^"]+)"[^>]*>([^<]+)<', html)
-                  for href, title in links[:max_results]:
+                  url = "https://data.jrc.ec.europa.eu/api/3/action/package_search"
+                  params = {"q": query, "rows": max_results}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  req = urllib.request.Request(full, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  pkgs = data.get("result", {}).get("results", [])
+                  for p in pkgs[:max_results]:
                       results["items"].append({
-                          "source": "ESDAC",
-                          "title": title.strip()[:300],
-                          "url": href,
+                          "source": "ESDAC/JRC",
+                          "title": p.get("title", "")[:300],
+                          "url": f"https://data.jrc.ec.europa.eu/dataset/{p.get('name','')}",
+                          "id": p.get("name", ""),
                       })
-                  print("ESDAC hits:", len(links))
+                  print("ESDAC hits:", len(pkgs))
               except Exception as e:
                   print("ESDAC ERROR:", str(e)[:200])
 
