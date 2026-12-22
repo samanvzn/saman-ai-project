@@ -32,11 +32,9 @@ jobs:
         run: |
           curl https://rclone.org/install.sh | sudo bash
           mkdir -p ~/.config/rclone
-          # Decode base64 if needed
           python3 - << 'DEC'
           import os, base64
           raw = os.environ.get("RCLONE_CONF", "")
-          # try base64 decode
           try:
               decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
               if "[gdrive1]" in decoded or "type = drive" in decoded:
@@ -44,7 +42,7 @@ jobs:
                   with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
                       f.write(decoded)
                   os._exit(0)
-          except Exception as e:
+          except Exception:
               pass
           print("RAW_PLAIN: yes")
           with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
@@ -93,30 +91,31 @@ jobs:
 
           print("Candidate paragraphs:", len(candidates))
 
-          prompt = (
-              "You are a soil science editor. In soil science texts:\n"
-              "- CEC = Cation Exchange Capacity (meq/100g), a soil chemical property.\n"
-              "- CCE = Calcium Carbonate Equivalent (%), a lime content measure.\n"
-              "Many texts mistakenly use CEC where CCE is meant, or vice versa.\n"
-              "Given the JSON list of paragraphs below (each with idx and text), "
-              "return ONLY a JSON array of objects {idx, old, new, reason} for paragraphs "
-              "where CEC/CCE is clearly misused. If none, return [].\n"
-              "Do not invent paragraphs. Only use idx values from the list.\n"
-              "Paragraphs JSON:\n" + json.dumps(candidates, ensure_ascii=False)
-          )
-
-          model = genai.GenerativeModel("gemini-2.0-flash")
-          resp = model.generate_content(prompt)
-          raw = resp.text.strip()
-          print("Gemini raw:", raw[:500])
-
-          m = re.search(r"\[.*\]", raw, re.S)
           changes = []
-          if m:
-              try:
-                  changes = json.loads(m.group(0))
-              except Exception as e:
-                  print("JSON parse error:", e)
+          if candidates:
+              prompt = (
+                  "You are a soil science editor. In soil science texts:\n"
+                  "- CEC = Cation Exchange Capacity (meq/100g), a soil chemical property.\n"
+                  "- CCE = Calcium Carbonate Equivalent (%), a lime content measure.\n"
+                  "Many texts mistakenly use CEC where CCE is meant, or vice versa.\n"
+                  "Given the JSON list of paragraphs below (each with idx and text), "
+                  "return ONLY a JSON array of objects {idx, old, new, reason} for paragraphs "
+                  "where CEC/CCE is clearly misused. If none, return [].\n"
+                  "Do not invent paragraphs. Only use idx values from the list.\n"
+                  "Paragraphs JSON:\n" + json.dumps(candidates, ensure_ascii=False)
+              )
+              model = genai.GenerativeModel("gemini-3.8-flash")
+              resp = model.generate_content(prompt)
+              raw = resp.text.strip()
+              print("Gemini raw:", raw[:500])
+              m = re.search(r"\[.*\]", raw, re.S)
+              if m:
+                  try:
+                      changes = json.loads(m.group(0))
+                  except Exception as e:
+                      print("JSON parse error:", e)
+          else:
+              print("No CEC/CCE candidates — skipping Gemini call")
 
           print("Changes to apply:", len(changes))
 
