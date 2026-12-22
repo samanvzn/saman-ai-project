@@ -1,0 +1,138 @@
+name: CCE-CEC Fixer
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_path:
+        description: "مسیر فایل docx در Drive (مثل openwebui/results/irna-test.docx)"
+        required: true
+        default: "openwebui/results/irna-test.docx"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+jobs:
+  fix-cce-cec:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install python-docx google-generativeai
+
+      - name: Setup rclone
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          echo "${{ secrets.RCLONE_CONFIG }}" > ~/.config/rclone/rclone.conf
+
+      - name: Download docx from Drive
+        run: |
+          mkdir -p work
+          rclone copy "gdrive1:${{ github.event.inputs.drive_path }}" work/ --progress
+          ls -la work/
+
+      - name: Run CCE/CEC fixer
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF2'
+          import os, glob, json, re, sys
+          from docx import Document
+          import google.generativeai as genai
+
+          api_key = os.environ.get("GEMINI_API_KEY", "")
+          if not api_key:
+              print("ERROR: GEMINI_API_KEY not set")
+              sys.exit(1)
+          genai.configure(api_key=api_key)
+
+          files = glob.glob("work/*.docx")
+          if not files:
+              print("ERROR: no docx found")
+              sys.exit(1)
+          src = files[0]
+          print("Source:", src)
+
+          doc = Document(src)
+          full_text = "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
+          print("Paragraphs:", len(doc.paragraphs), "Chars:", len(full_text))
+
+          # Detect context lines mentioning CEC or CCE
+          candidates = []
+          for i, p in enumerate(doc.paragraphs):
+              t = p.text
+              if re.search(r"\b(CEC|CCE)\b", t):
+                  candidates.append({"idx": i, "text": t})
+
+          print("Candidate paragraphs:", len(candidates))
+
+          # Ask Gemini to decide which are wrong and what to replace
+          prompt = (
+              "You are a soil science editor. In soil science texts:\n"
+              "- CEC = Cation Exchange Capacity (meq/100g), a soil chemical property.\n"
+              "- CCE = Calcium Carbonate Equivalent (%), a lime content measure.\n"
+              "Many texts mistakenly use CEC where CCE is meant, or vice versa.\n"
+              "Given the JSON list of paragraphs below (each with idx and text), "
+              "return ONLY a JSON array of objects {idx, old, new, reason} for paragraphs "
+              "where CEC/CCE is clearly misused. If none, return [].\n"
+              "Do not invent paragraphs. Only use idx values from the list.\n"
+              "Paragraphs JSON:\n" + json.dumps(candidates, ensure_ascii=False)
+          )
+
+          model = genai.GenerativeModel("gemini-2.0-flash")
+          resp = model.generate_content(prompt)
+          raw = resp.text.strip()
+          print("Gemini raw:", raw[:500])
+
+          # Extract JSON array
+          m = re.search(r"\[.*\]", raw, re.S)
+          changes = []
+          if m:
+              try:
+                  changes = json.loads(m.group(0))
+              except Exception as e:
+                  print("JSON parse error:", e)
+
+          print("Changes to apply:", len(changes))
+
+          log_lines = []
+          log_lines.append("CCE/CEC Fixer Report")
+          log_lines.append("Source: " + src)
+          log_lines.append("Candidates: " + str(len(candidates)))
+          log_lines.append("Changes: " + str(len(changes)))
+          log_lines.append("=" * 40)
+
+          for ch in changes:
+              idx = ch.get("idx")
+              old = ch.get("old", "")
+              new = ch.get("new", "")
+              reason = ch.get("reason", "")
+              if idx is None or not old or not new:
+                  continue
+              if 0 <= idx < len(doc.paragraphs):
+                  p = doc.paragraphs[idx]
+                  if old in p.text:
+                      p.text = p.text.replace(old, new)
+                      log_lines.append(f"[{idx}] '{old}' -> '{new}' | {reason}")
+
+          out_name = os.path.splitext(os.path.basename(src))[0] + "-fixed.docx"
+          doc.save("work/" + out_name)
+          print("Saved:", out_name)
+
+          with open("work/cce-cec-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(log_lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "*-fixed.docx" --include "cce-cec-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
