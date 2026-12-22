@@ -3,11 +3,11 @@ name: Web Research
   workflow_dispatch:
     inputs:
       mode:
-        description: 'fetch | search'
+        description: 'fetch | search | fetch_js'
         required: true
         type: string
       query:
-        description: 'URL (for fetch) or search query (for search)'
+        description: 'URL (for fetch/fetch_js) or search query (for search)'
         required: true
         type: string
       output_name:
@@ -21,7 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          pip install requests beautifulsoup4 duckduckgo-search
+          pip install requests beautifulsoup4 duckduckgo-search playwright
+          playwright install chromium
           curl https://rclone.org/install.sh | sudo bash
       - env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
