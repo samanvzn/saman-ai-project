@@ -1,0 +1,194 @@
+name: Soil Sources
+"on":
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "عبارت جستجو (مثل soil organic carbon)"
+        required: true
+        default: "soil organic carbon"
+      sources:
+        description: "منابع: isric,fao,usda,esdac (با کاما)"
+        required: false
+        default: "isric,fao,usda,esdac"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+      max_results:
+        description: "حداکثر تعداد نتیجه"
+        required: false
+        default: "10"
+jobs:
+  search-sources:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Run soil sources search
+        run: |
+          python3 - << 'PYEOF2'
+          import os, json, urllib.request, urllib.parse, time, re
+
+          query = "${{ github.event.inputs.query }}".strip()
+          sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
+          max_results = int("${{ github.event.inputs.max_results }}".strip() or "10")
+
+          print("Query:", query)
+          print("Sources:", sources)
+          print("Max results:", max_results)
+
+          results = {"query": query, "sources": sources, "items": []}
+
+          def fetch(url, headers=None, timeout=30):
+              req = urllib.request.Request(url, headers=headers or {"User-Agent": "saman-ai/1.0"})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read().decode("utf-8", errors="ignore")
+              except Exception as e:
+                  print("FETCH ERROR:", url[:80], str(e)[:120])
+                  return ""
+
+          # ISRIC - GeoNetwork metadata search
+          if "isric" in sources:
+              try:
+                  url = "https://data.isric.org/geonetwork/srv/api/search/records/_search"
+                  body = json.dumps({
+                      "query": {"query_string": {"query": query}},
+                      "size": max_results
+                  }).encode()
+                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "saman-ai/1.0"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  hits = data.get("hits", {}).get("hits", [])
+                  for h in hits[:max_results]:
+                      src = h.get("_source", {})
+                      title = src.get("title", "")
+                      if isinstance(title, dict):
+                          title = title.get("default", str(title))
+                      results["items"].append({
+                          "source": "ISRIC",
+                          "title": str(title)[:300],
+                          "url": f"https://data.isric.org/geonetwork/srv/api/records/{h.get('_id','')}",
+                          "id": h.get("_id", ""),
+                      })
+                  print("ISRIC hits:", len(hits))
+              except Exception as e:
+                  print("ISRIC ERROR:", str(e)[:200])
+
+          # USDA-NRCS SDM Data Access - basic query
+          if "usda" in sources:
+              try:
+                  url = "https://sdmdataaccess.nrcs.usda.gov/Tabular/post.rest"
+                  # Use a simple area query for demonstration
+                  body = {
+                      "query": f"SELECT TOP {max_results} areasymbol, areaname FROM legend WHERE areaname LIKE '%{query}%'",
+                      "format": "JSON"
+                  }
+                  data = urllib.parse.urlencode(body).encode()
+                  req = urllib.request.Request(url, data=data, headers={"User-Agent": "saman-ai/1.0", "Content-Type": "application/x-www-form-urlencoded"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      txt = r.read().decode("utf-8", errors="ignore")
+                  print("USDA response (first 300):", txt[:300])
+                  results["items"].append({
+                      "source": "USDA-NRCS",
+                      "title": f"USDA SDM query: {query}",
+                      "url": "https://sdmdataaccess.nrcs.usda.gov/",
+                      "note": txt[:500],
+                  })
+              except Exception as e:
+                  print("USDA ERROR:", str(e)[:200])
+
+          # FAO - via simple web search using DuckDuckGo HTML
+          if "fao" in sources:
+              try:
+                  q = urllib.parse.quote(f"site:fao.org soils {query}")
+                  url = f"https://html.duckduckgo.com/html/?q={q}"
+                  html = fetch(url)
+                  links = re.findall(r'result__a" href="([^"]+)"[^>]*>([^<]+)<', html)
+                  for href, title in links[:max_results]:
+                      results["items"].append({
+                          "source": "FAO",
+                          "title": title.strip()[:300],
+                          "url": href,
+                      })
+                  print("FAO hits:", len(links))
+              except Exception as e:
+                  print("FAO ERROR:", str(e)[:200])
+
+          # ESDAC - via simple web search
+          if "esdac" in sources:
+              try:
+                  q = urllib.parse.quote(f"site:esdac.jrc.ec.europa.eu {query}")
+                  url = f"https://html.duckduckgo.com/html/?q={q}"
+                  html = fetch(url)
+                  links = re.findall(r'result__a" href="([^"]+)"[^>]*>([^<]+)<', html)
+                  for href, title in links[:max_results]:
+                      results["items"].append({
+                          "source": "ESDAC",
+                          "title": title.strip()[:300],
+                          "url": href,
+                      })
+                  print("ESDAC hits:", len(links))
+              except Exception as e:
+                  print("ESDAC ERROR:", str(e)[:200])
+
+          print("Total items:", len(results["items"]))
+
+          os.makedirs("work", exist_ok=True)
+          with open("work/soil-sources.json", "w", encoding="utf-8") as f:
+              json.dump(results, f, ensure_ascii=False, indent=2)
+
+          lines = []
+          lines.append("Soil Sources Search Report")
+          lines.append("Query: " + query)
+          lines.append("Sources: " + ",".join(sources))
+          lines.append("Total items: " + str(len(results["items"])))
+          lines.append("=" * 40)
+          for i, it in enumerate(results["items"], 1):
+              lines.append(f"[{i}] ({it.get('source','?')}) {it.get('title','')}")
+              lines.append(f"    URL: {it.get('url','')}")
+          with open("work/soil-sources-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "soil-sources.json" --include "soil-sources-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
