@@ -3,7 +3,7 @@ name: CCE-CEC Fixer
   workflow_dispatch:
     inputs:
       drive_path:
-        description: "مسیر فایل docx در Drive (مثل openwebui/results/irna-test.docx)"
+        description: "مسیر فایل docx در Drive"
         required: true
         default: "openwebui/results/irna-test.docx"
       output_dir:
@@ -27,10 +27,13 @@ jobs:
           pip install python-docx google-generativeai
 
       - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
         run: |
           curl https://rclone.org/install.sh | sudo bash
           mkdir -p ~/.config/rclone
-          echo "${{ secrets.RCLONE_CONFIG_CONTENT }}" > ~/.config/rclone/rclone.conf
+          printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
           rclone listremotes
 
       - name: Download docx from Drive
