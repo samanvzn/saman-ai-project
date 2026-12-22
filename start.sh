@@ -43,7 +43,7 @@ fi
     echo "[sync] Checking for changes... $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [ -f "$DB_FILE" ]; then
       if command -v sqlite3 >/dev/null 2>&1; then
-        sqlite3 "$DB_FILE" ".backup '/tmp/webui_backup.db'" 2>&1 && \
+        sqlite3 "$DB_FILE" "PRAGMA journal_mode=WAL;" 2>/dev/null; sqlite3 "$DB_FILE" ".backup '/tmp/webui_backup.db'" 2>&1 && \
         rclone copyto /tmp/webui_backup.db gdrive1:openwebui/webui.db --checksum 2>&1 && \
         echo "[sync] Uploaded webui.db (snapshot)" || echo "[sync] Upload FAILED"
       else
@@ -78,6 +78,7 @@ echo "[start] Starting uvicorn..."
 uvicorn open_webui.main:app --host 0.0.0.0 --port 8080 --workers 1 &
 UV_PID=$!
 wait $UV_PID
+
 
 
 
