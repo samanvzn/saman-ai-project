@@ -32,7 +32,24 @@ jobs:
         run: |
           curl https://rclone.org/install.sh | sudo bash
           mkdir -p ~/.config/rclone
-          printf '%s' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          # Decode base64 if needed
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          # try base64 decode
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception as e:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
           echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
           rclone listremotes
 
