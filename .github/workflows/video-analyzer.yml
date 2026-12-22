@@ -11,6 +11,16 @@ name: Video Analyzer
         required: false
         default: 'openwebui/results/video-analysis'
         type: string
+      max_frames:
+        description: 'Maximum frames for Gemini (default: 60)'
+        required: false
+        default: '60'
+        type: string
+      frame_interval:
+        description: 'Frame interval in seconds (default: 30)'
+        required: false
+        default: '30'
+        type: string
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -30,16 +40,19 @@ jobs:
           URL: ${{ github.event.inputs.url }}
           GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           OUTPUT_NAME: ${{ github.event.inputs.output_name }}
+          MAX_FRAMES: ${{ github.event.inputs.max_frames }}
+          FRAME_INTERVAL: ${{ github.event.inputs.frame_interval }}
         run: |
           mkdir -p /tmp/video && cd /tmp/video
-          echo "=== دانلود ویدئو (H.264/avc1) ==="
-          yt-dlp -f "bv*[vcodec^=avc1][height<=360]+ba[acodec^=mp4a]" --merge-output-format mp4 --download-sections "*0-60" -o "video.mp4" "$URL" 2>&1 | tail -15
-          ls -la /tmp/video/
-          echo "=== آپلود ویدئو به Drive ==="
-          rclone copyto /tmp/video/video.mp4 "gdrive1:${OUTPUT_NAME}.mp4" --checksum || true
+          echo "=== دانلود زیرنویس ==="
+          yt-dlp --write-auto-sub --sub-lang en,fa --skip-download --sub-format vtt -o "sub" "$URL" 2>&1 | tail -5 || true
+          echo "=== دانلود کل ویدئو (تا ۳۰ دقیقه) ==="
+          yt-dlp -f "bv*[height<=360]+ba" --merge-output-format mp4 --download-sections "*0-1800" -o "video.mp4" "$URL" 2>&1 | tail -10
           echo "=== استخراج فریم‌ها ==="
-          ffmpeg -i video.mp4 -vf "fps=1/10" frame_%03d.jpg 2>&1 | tail -5 || true
+          ffmpeg -i video.mp4 -vf "fps=1/$FRAME_INTERVAL" frame_%03d.jpg 2>&1 | tail -5 || true
           ls -la
+          echo "=== آپلود ویدئو ==="
+          rclone copyto /tmp/video/video.mp4 "gdrive1:${OUTPUT_NAME}.mp4" --checksum || true
           echo "=== تحلیل با Gemini ==="
-          python3 -c "import os,glob,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-3.5-flash-lite'); files=sorted(glob.glob('frame_*.jpg')); print('Frames:', len(files)); content=['این فریم‌های یک ویدئو هستند. لطفاً محتوای ویدئو را به فارسی تحلیل کن: موضوع، نکات کلیدی، و توضیح کامل.'] + [{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in files[:6]]; r=model.generate_content(content); open('/tmp/result.txt','w').write('تحلیل ویدئو: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Analysis saved')"
+          python3 -c "import os,glob,re,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-3.5-flash-lite'); frames=sorted(glob.glob('frame_*.jpg'))[:int(os.environ['MAX_FRAMES'])]; print('Frames:', len(frames)); subs=glob.glob('*.vtt'); sub_text=open(subs[0],'r',errors='replace').read() if subs else ''; sub_text=re.sub(r'[0-9:.]+ --> [0-9:.]+','',sub_text); sub_text=re.sub(r'\s+',' ',sub_text)[:8000]; content=['Analyze this video in Persian: topic, key points, full description.']+[{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in frames]; content.append('Subtitle: '+sub_text) if sub_text else None; r=model.generate_content(content); open('/tmp/result.txt','w').write('Video analysis: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Saved')"
           rclone copyto /tmp/result.txt "gdrive1:${OUTPUT_NAME}.txt" --checksum
