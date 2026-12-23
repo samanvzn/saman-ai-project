@@ -62,7 +62,7 @@ jobs:
       - name: Run soil climate search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re
+          import os, json, urllib.request, urllib.parse, re, datetime
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
@@ -88,7 +88,6 @@ jobs:
                   return None
 
           def geocode_place(name):
-              # Use Open-Meteo geocoding API (free, no key)
               try:
                   url = "https://geocoding-api.open-meteo.com/v1/search"
                   params = {"name": name, "count": 1, "language": "en", "format": "json"}
@@ -101,7 +100,6 @@ jobs:
                   print("Geocode error:", str(e)[:120])
               return None, None, None
 
-          # Parse query: "lat,lon" or place name
           lat, lon, place_name = None, None, query
           m = re.match(r"^\s*(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*$", query)
           if m:
@@ -114,11 +112,9 @@ jobs:
           if lat is None or lon is None:
               print("ERROR: could not resolve coordinates for query")
           else:
-              # 1) NASA POWER
+              # 1) NASA POWER - filter -999
               if "nasa" in sources:
                   try:
-                      # Last 7 days (safe for daily API)
-                      import datetime
                       end = datetime.date.today()
                       start = end - datetime.timedelta(days=7)
                       url = "https://power.larc.nasa.gov/api/temporal/daily/point"
@@ -137,9 +133,10 @@ jobs:
                           props = data["properties"].get("parameter", {})
                           summary = {}
                           for k, v in props.items():
-                              vals = [x for x in v.values() if isinstance(x, (int, float))]
+                              # filter out fill value -999 and negative values
+                              vals = [x for x in v.values() if isinstance(x, (int, float)) and x > -100]
                               if vals:
-                                  summary[k] = {"min": min(vals), "max": max(vals), "avg": sum(vals)/len(vals)}
+                                  summary[k] = {"min": min(vals), "max": max(vals), "avg": sum(vals)/len(vals), "n": len(vals)}
                           results["items"].append({
                               "source": "NASA_POWER",
                               "title": f"NASA POWER daily climate at {lat},{lon}",
@@ -147,7 +144,7 @@ jobs:
                               "summary": summary,
                               "url": "https://power.larc.nasa.gov/",
                           })
-                          print("NASA POWER ok:", list(summary.keys()))
+                          print("NASA POWER ok:", {k: v["avg"] for k, v in summary.items()})
                   except Exception as e:
                       print("NASA POWER ERROR:", str(e)[:200])
 
@@ -178,7 +175,7 @@ jobs:
                   except Exception as e:
                       print("OpenMeteo ERROR:", str(e)[:200])
 
-              # 3) CHIRPS placeholder (download not implemented yet)
+              # 3) CHIRPS placeholder
               if "chirps" in sources:
                   results["items"].append({
                       "source": "CHIRPS",
