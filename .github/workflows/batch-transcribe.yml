@@ -1,0 +1,106 @@
+name: Batch Transcribe
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_folder:
+        description: "پوشه حاوی فایل‌های صوتی در Drive"
+        required: true
+        default: "openwebui/results/پروفسور خرمالی/مبکرومورفولوژی/ویس"
+      output_folder:
+        description: "پوشه خروجی متن‌ها در Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/transcripts"
+      whisper_model:
+        description: "مدل Whisper (tiny, base, small, medium, large)"
+        required: false
+        default: "medium"
+      max_files:
+        description: "حداکثر تعداد فایل در هر Run"
+        required: false
+        default: "10"
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install openai-whisper
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: List and download audio files
+        env:
+          DRIVE_FOLDER: ${{ github.event.inputs.drive_folder }}
+          MAX_FILES: ${{ github.event.inputs.max_files }}
+        run: |
+          mkdir -p work/audio work/text
+          echo "=== لیست فایل‌ها ==="
+          rclone lsf "gdrive1:${DRIVE_FOLDER}" --files-only | grep -E '\.(mp3|m4a|wav|mp4)$' | head -n "$MAX_FILES" > work/filelist.txt
+          cat work/filelist.txt
+          echo "=== دانلود ==="
+          while IFS= read -r f; do
+            echo "Downloading: $f"
+            rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
+          done < work/filelist.txt
+          ls -la work/audio/
+
+      - name: Transcribe with Whisper (auto language)
+        env:
+          WHISPER_MODEL: ${{ github.event.inputs.whisper_model }}
+        run: |
+          cd work/audio
+          for f in *; do
+            echo "=== Transcribing: $f ==="
+            whisper "$f" --model "$WHISPER_MODEL" --output_dir ../text --output_format txt --language auto 2>&1 | tail -10
+          done
+          ls -la ../text/
+
+      - name: Upload transcripts to Drive
+        env:
+          OUTPUT_FOLDER: ${{ github.event.inputs.output_folder }}
+        run: |
+          rclone copy work/text "gdrive1:${OUTPUT_FOLDER}/" --progress
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUTPUT_FOLDER}/" | tail -20
+
+      - name: Create summary report
+        env:
+          OUTPUT_FOLDER: ${{ github.event.inputs.output_folder }}
+        run: |
+          echo "Batch Transcribe Report" > work/summary.txt
+          echo "Folder: ${{ github.event.inputs.drive_folder }}" >> work/summary.txt
+          echo "Whisper model: ${{ github.event.inputs.whisper_model }}" >> work/summary.txt
+          echo "Language: auto (fa + en)" >> work/summary.txt
+          echo "========================================" >> work/summary.txt
+          for f in work/text/*.txt; do
+            echo "--- $f ---" >> work/summary.txt
+            head -c 300 "$f" >> work/summary.txt
+            echo "" >> work/summary.txt
+          done
+          rclone copyto work/summary.txt "gdrive1:${OUTPUT_FOLDER}/batch-summary.txt" --checksum
