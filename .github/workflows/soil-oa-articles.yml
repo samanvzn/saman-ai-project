@@ -1,0 +1,261 @@
+name: Soil OA Articles
+"on":
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "عبارت جستجو"
+        required: true
+        default: "soil organic carbon"
+      max_results:
+        description: "حداکثر نتیجه در هر منبع"
+        required: false
+        default: "10"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+      sources:
+        description: "منابع: semantic,crossref,doaj,arxiv,pmc"
+        required: false
+        default: "semantic,crossref,doaj,arxiv,pmc"
+jobs:
+  search-oa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Run soil OA search
+        run: |
+          python3 - << 'PYEOF2'
+          import os, json, urllib.request, urllib.parse, re, time
+
+          query = "${{ github.event.inputs.query }}".strip()
+          sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
+          max_results = int("${{ github.event.inputs.max_results }}".strip() or "10")
+
+          print("Query:", query)
+          print("Sources:", sources)
+          print("Max results:", max_results)
+
+          results = {"query": query, "sources": sources, "items": []}
+          BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+          def fetch_json(url, timeout=30):
+              req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return json.loads(r.read().decode("utf-8", errors="ignore"))
+              except Exception as e:
+                  print("FETCH_JSON ERROR:", url[:100], str(e)[:150])
+                  return None
+
+          def fetch_text(url, timeout=30):
+              req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read().decode("utf-8", errors="ignore")
+              except Exception as e:
+                  print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
+                  return ""
+
+          # 1) Semantic Scholar
+          if "semantic" in sources:
+              try:
+                  url = "https://api.semanticscholar.org/graph/v1/paper/search"
+                  params = {"query": query, "limit": max_results, "fields": "title,abstract,year,externalIds,openAccessPdf,authors"}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  data = fetch_json(full)
+                  if data:
+                      papers = data.get("data", [])
+                      for p in papers[:max_results]:
+                          ext = p.get("externalIds", {}) or {}
+                          doi = ext.get("DOI", "")
+                          oa = (p.get("openAccessPdf") or {}).get("url", "")
+                          results["items"].append({
+                              "source": "SemanticScholar",
+                              "title": p.get("title", "")[:300],
+                              "year": p.get("year", ""),
+                              "doi": doi,
+                              "url": f"https://doi.org/{doi}" if doi else (oa or f"https://www.semanticscholar.org/paper/{p.get('paperId','')}"),
+                              "oa_url": oa,
+                          })
+                      print("SemanticScholar hits:", len(papers))
+              except Exception as e:
+                  print("SemanticScholar ERROR:", str(e)[:200])
+
+          # 2) Crossref
+          if "crossref" in sources:
+              try:
+                  url = "https://api.crossref.org/works"
+                  params = {"query": query, "rows": max_results, "mailto": "saman@example.com"}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  data = fetch_json(full)
+                  if data:
+                      items = data.get("message", {}).get("items", [])
+                      for it in items[:max_results]:
+                          title = it.get("title", [""])[0] if it.get("title") else ""
+                          doi = it.get("DOI", "")
+                          year = ""
+                          if it.get("issued", {}).get("date-parts"):
+                              year = it["issued"]["date-parts"][0][0]
+                          results["items"].append({
+                              "source": "Crossref",
+                              "title": str(title)[:300],
+                              "year": year,
+                              "doi": doi,
+                              "url": f"https://doi.org/{doi}" if doi else "",
+                          })
+                      print("Crossref hits:", len(items))
+              except Exception as e:
+                  print("Crossref ERROR:", str(e)[:200])
+
+          # 3) DOAJ
+          if "doaj" in sources:
+              try:
+                  url = "https://doaj.org/api/search/articles/" + urllib.parse.quote(query)
+                  params = {"pageSize": max_results}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  data = fetch_json(full)
+                  if data:
+                      results_list = data.get("results", [])
+                      for r in results_list[:max_results]:
+                          bib = r.get("bibjson", {})
+                          title = bib.get("title", "")
+                          doi = ""
+                          for ident in bib.get("identifier", []):
+                              if ident.get("type") == "doi":
+                                  doi = ident.get("id", "")
+                          link = ""
+                          for lnk in bib.get("link", []):
+                              if lnk.get("type") == "fulltext":
+                                  link = lnk.get("url", "")
+                          results["items"].append({
+                              "source": "DOAJ",
+                              "title": str(title)[:300],
+                              "year": bib.get("year", ""),
+                              "doi": doi,
+                              "url": link or (f"https://doi.org/{doi}" if doi else ""),
+                          })
+                      print("DOAJ hits:", len(results_list))
+              except Exception as e:
+                  print("DOAJ ERROR:", str(e)[:200])
+
+          # 4) arXiv
+          if "arxiv" in sources:
+              try:
+                  url = "http://export.arxiv.org/api/query"
+                  params = {"search_query": f"all:{query}", "max_results": max_results}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  xml = fetch_text(full)
+                  entries = re.findall(r"<entry>(.*?)</entry>", xml, re.S)
+                  for en in entries[:max_results]:
+                      title_m = re.search(r"<title>(.*?)</title>", en, re.S)
+                      id_m = re.search(r"<id>(.*?)</id>", en, re.S)
+                      year_m = re.search(r"<published>(\d{4})", en)
+                      doi_m = re.search(r'<arxiv:doi[^>]*>(.*?)</arxiv:doi>', en)
+                      title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
+                      url_ = id_m.group(1).strip() if id_m else ""
+                      doi = doi_m.group(1).strip() if doi_m else ""
+                      results["items"].append({
+                          "source": "arXiv",
+                          "title": title[:300],
+                          "year": year_m.group(1) if year_m else "",
+                          "doi": doi,
+                          "url": url_,
+                      })
+                  print("arXiv hits:", len(entries))
+              except Exception as e:
+                  print("arXiv ERROR:", str(e)[:200])
+
+          # 5) PubMed Central (PMC)
+          if "pmc" in sources:
+              try:
+                  url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+                  params = {"db": "pmc", "term": query, "retmax": max_results, "retmode": "json"}
+                  full = url + "?" + urllib.parse.urlencode(params)
+                  data = fetch_json(full)
+                  ids = (data or {}).get("esearchresult", {}).get("idlist", [])
+                  if ids:
+                      # fetch summaries
+                      url2 = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+                      params2 = {"db": "pmc", "id": ",".join(ids), "retmode": "json"}
+                      full2 = url2 + "?" + urllib.parse.urlencode(params2)
+                      data2 = fetch_json(full2)
+                      result = (data2 or {}).get("result", {})
+                      for pid in ids:
+                          rec = result.get(pid, {})
+                          doi = ""
+                          for aid in rec.get("articleids", []) or []:
+                              if aid.get("idtype") == "doi":
+                                  doi = aid.get("value", "")
+                          results["items"].append({
+                              "source": "PubMedCentral",
+                              "title": rec.get("title", "")[:300],
+                              "year": (rec.get("pubdate", "") or "")[:4],
+                              "doi": doi,
+                              "url": f"https://doi.org/{doi}" if doi else f"https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pid}/",
+                          })
+                  print("PMC hits:", len(ids))
+              except Exception as e:
+                  print("PMC ERROR:", str(e)[:200])
+
+          print("Total items:", len(results["items"]))
+
+          os.makedirs("work", exist_ok=True)
+          with open("work/soil-oa-articles.json", "w", encoding="utf-8") as f:
+              json.dump(results, f, ensure_ascii=False, indent=2)
+
+          lines = []
+          lines.append("Soil OA Articles Search Report")
+          lines.append("Query: " + query)
+          lines.append("Sources: " + ",".join(sources))
+          lines.append("Total items: " + str(len(results["items"])))
+          lines.append("=" * 40)
+          for i, it in enumerate(results["items"], 1):
+              lines.append(f"[{i}] ({it.get('source','?')}) {it.get('title','')}")
+              lines.append(f"    URL: {it.get('url','')}")
+          with open("work/soil-oa-articles-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "soil-oa-articles.json" --include "soil-oa-articles-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
