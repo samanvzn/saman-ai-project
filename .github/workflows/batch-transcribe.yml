@@ -77,7 +77,7 @@ jobs:
           cd work/audio
           for f in *; do
             echo "=== Transcribing: $f ==="
-            whisper "$f" --model "$WHISPER_MODEL" --output_dir ../text --output_format txt --language auto 2>&1 | tail -10
+            whisper "$f" --model "$WHISPER_MODEL" --output_dir ../text --output_format txt 2>&1 | tail -10
           done
           ls -la ../text/
 
@@ -96,7 +96,7 @@ jobs:
           echo "Batch Transcribe Report" > work/summary.txt
           echo "Folder: ${{ github.event.inputs.drive_folder }}" >> work/summary.txt
           echo "Whisper model: ${{ github.event.inputs.whisper_model }}" >> work/summary.txt
-          echo "Language: auto (fa + en)" >> work/summary.txt
+          echo "Language: auto (Whisper default)" >> work/summary.txt
           echo "========================================" >> work/summary.txt
           for f in work/text/*.txt; do
             echo "--- $f ---" >> work/summary.txt
