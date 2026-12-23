@@ -19,7 +19,7 @@ name: Soil Climate
         required: false
         default: ""
       max_days:
-        description: "حداکثر روز در هر درخواست (برای بازه‌های طولانی)"
+        description: "حداکثر روز در هر درخواست"
         required: false
         default: "365"
       output_dir:
@@ -85,7 +85,7 @@ jobs:
           results = {"query": query, "sources": sources, "start": start_in, "end": end_in, "items": []}
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-          def fetch_json(url, headers=None, timeout=30):
+          def fetch_json(url, headers=None, timeout=60):
               h = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
               if headers:
                   h.update(headers)
@@ -110,6 +110,13 @@ jobs:
                   print("Geocode error:", str(e)[:120])
               return None, None, None
 
+          def numeric(vals):
+              out = []
+              for x in vals:
+                  if isinstance(x, (int, float)) and x > -100:
+                      out.append(float(x))
+              return out
+
           lat, lon, place_name = None, None, query
           m = re.match(r"^\s*(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*$", query)
           if m:
@@ -130,7 +137,6 @@ jobs:
                   start = end - datetime.timedelta(days=7)
               print("Date range:", start, "to", end)
 
-              # Split into chunks of max_days
               def date_chunks(start, end, max_days):
                   cur = start
                   while cur <= end:
@@ -177,6 +183,7 @@ jobs:
               # 2) Open-Meteo
               if "openmeteo" in sources:
                   all_daily = {}
+                  current_weather = None
                   for cs, ce in date_chunks(start, end, max_days):
                       try:
                           if start_in and end_in:
@@ -202,29 +209,37 @@ jobs:
                           data = fetch_json(full)
                           if data:
                               cur = data.get("current_weather", {})
+                              if cur:
+                                  current_weather = cur
                               daily = data.get("daily", {})
                               for k, v in daily.items():
                                   if isinstance(v, list):
-                                      all_daily.setdefault(k, []).extend([x for x in v if x is not None])
-                              if cur:
-                                  results["items"].append({
-                                      "source": "OpenMeteo",
-                                      "title": f"Open-Meteo current weather at {lat},{lon}",
-                                      "lat": lat, "lon": lon,
-                                      "current": cur,
-                                      "url": "https://open-meteo.com/",
-                                  })
+                                      all_daily.setdefault(k, []).extend(v)
                       except Exception as e:
                           print("OpenMeteo chunk error:", str(e)[:150])
-                  if all_daily:
+                  if current_weather:
                       results["items"].append({
                           "source": "OpenMeteo",
-                          "title": f"Open-Meteo daily climate at {lat},{lon} ({start} to {end})",
+                          "title": f"Open-Meteo current weather at {lat},{lon}",
                           "lat": lat, "lon": lon,
-                          "daily_summary": {k: {"min": min(v), "max": max(v), "avg": sum(v)/len(v), "n": len(v)} for k, v in all_daily.items() if v},
+                          "current": current_weather,
                           "url": "https://open-meteo.com/",
                       })
-                      print("OpenMeteo summary ok")
+                  if all_daily:
+                      clean = {}
+                      for k, v in all_daily.items():
+                          nums = numeric(v)
+                          if nums:
+                              clean[k] = {"min": min(nums), "max": max(nums), "avg": sum(nums)/len(nums), "n": len(nums)}
+                      if clean:
+                          results["items"].append({
+                              "source": "OpenMeteo",
+                              "title": f"Open-Meteo daily climate at {lat},{lon} ({start} to {end})",
+                              "lat": lat, "lon": lon,
+                              "daily_summary": clean,
+                              "url": "https://open-meteo.com/",
+                          })
+                          print("OpenMeteo summary ok:", {k: v["avg"] for k, v in clean.items()})
 
           print("Total items:", len(results["items"]))
 
