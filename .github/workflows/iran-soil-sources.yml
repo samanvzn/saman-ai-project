@@ -62,7 +62,7 @@ jobs:
       - name: Run Iran soil sources search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re, time
+          import os, json, urllib.request, urllib.parse, re
           from bs4 import BeautifulSoup
 
           query = "${{ github.event.inputs.query }}".strip()
@@ -77,7 +77,7 @@ jobs:
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
           def fetch_text(url, headers=None, timeout=30):
-              h = {"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml"}
+              h = {"User-Agent": BROWSER_UA}
               if headers:
                   h.update(headers)
               req = urllib.request.Request(url, headers=h)
@@ -88,76 +88,58 @@ jobs:
                   print("FETCH ERROR:", url[:100], str(e)[:150])
                   return ""
 
-          # 1) soil-science.ir
-          if "soil-science" in sources:
-              try:
-                  # Try WordPress-style search first
-                  url = f"https://soil-science.ir/?s={urllib.parse.quote(query)}"
-                  html = fetch_text(url)
-                  print("soil-science html len:", len(html))
-                  if html:
-                      soup = BeautifulSoup(html, "html.parser")
-                      count = 0
-                      # Look for article links / titles
-                      for a in soup.find_all("a", href=True):
-                          txt = a.get_text(strip=True)
-                          if len(txt) > 5 and (query.lower() in txt.lower() or count < max_results):
-                              href = a["href"]
-                              if any(k in href.lower() for k in ["article", "news", "content", "post", "paper"]):
-                                  if href.startswith("/"):
-                                      href = "https://soil-science.ir" + href
-                                  results["items"].append({
-                                      "source": "soil-science.ir",
-                                      "title": txt[:300],
-                                      "url": href,
-                                  })
-                                  count += 1
-                                  if count >= max_results:
-                                      break
-                      print("soil-science hits:", count)
-                      if count == 0:
-                          results["items"].append({
-                              "source": "soil-science.ir",
-                              "title": f"جستجو در انجمن علوم خاک ایران: {query}",
-                              "url": url,
-                          })
-                          print("soil-science fallback added")
-              except Exception as e:
-                  print("soil-science ERROR:", str(e)[:200])
+          def ddg_search(q):
+              url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(q)}"
+              html = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
+              soup = BeautifulSoup(html, "html.parser")
+              out = []
+              for a in soup.find_all("a", class_="result__a", href=True):
+                  title = a.get_text(strip=True)
+                  href = a["href"]
+                  if "uddg=" in href:
+                      try:
+                          qs = urllib.parse.urlparse(href).query
+                          params = urllib.parse.parse_qs(qs)
+                          if "uddg" in params:
+                              href = urllib.parse.unquote(params["uddg"][0])
+                      except Exception:
+                          pass
+                  out.append({"title": title, "url": href})
+              return out
 
-          # 2) gsi.ir
-          if "gsi" in sources:
-              try:
-                  url = f"https://gsi.ir/fa/search?q={urllib.parse.quote(query)}"
-                  html = fetch_text(url)
-                  print("gsi html len:", len(html))
-                  if html:
-                      soup = BeautifulSoup(html, "html.parser")
-                      count = 0
-                      for a in soup.find_all("a", href=True):
-                          txt = a.get_text(strip=True)
-                          if len(txt) > 5 and (query.lower() in txt.lower() or count < max_results):
-                              href = a["href"]
-                              if href.startswith("/"):
-                                  href = "https://gsi.ir" + href
-                              results["items"].append({
-                                  "source": "gsi.ir",
-                                  "title": txt[:300],
-                                  "url": href,
-                              })
-                              count += 1
-                              if count >= max_results:
-                                  break
-                      print("gsi hits:", count)
-                      if count == 0:
-                          results["items"].append({
-                              "source": "gsi.ir",
-                              "title": f"جستجو در سازمان زمین‌شناسی: {query}",
-                              "url": url,
-                          })
-                          print("gsi fallback added")
-              except Exception as e:
-                  print("gsi ERROR:", str(e)[:200])
+          def bing_search(q):
+              url = f"https://www.bing.com/search?q={urllib.parse.quote(q)}"
+              html = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
+              soup = BeautifulSoup(html, "html.parser")
+              out = []
+              for li in soup.find_all("li", class_="b_algo"):
+                  a = li.find("a", href=True)
+                  if a:
+                      out.append({"title": a.get_text(strip=True), "url": a["href"]})
+              return out
+
+          # For each source, search via DuckDuckGo first, then Bing fallback
+          domains = {
+              "soil-science": "soil-science.ir",
+              "gsi": "gsi.ir",
+          }
+          for src in sources:
+              domain = domains.get(src)
+              if not domain:
+                  continue
+              q = f"site:{domain} {query}"
+              print(f"Searching {src}: {q}")
+              found = ddg_search(q)
+              if len(found) < 3:
+                  print(f"DDG returned {len(found)} results, trying Bing...")
+                  found = bing_search(q)
+              for r in found[:max_results]:
+                  results["items"].append({
+                      "source": src,
+                      "title": r["title"][:300],
+                      "url": r["url"],
+                  })
+              print(f"{src} hits:", min(len(found), max_results))
 
           print("Total items:", len(results["items"]))
 
