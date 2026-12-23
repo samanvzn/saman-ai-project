@@ -22,6 +22,10 @@ name: Soil Climate
         description: "حداکثر روز در هر درخواست"
         required: false
         default: "365"
+      include_daily:
+        description: "خروجی CSV روزانه (true/false)"
+        required: false
+        default: "false"
       output_dir:
         description: "پوشه خروجی در Drive"
         required: false
@@ -70,19 +74,21 @@ jobs:
       - name: Run soil climate search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re, datetime
+          import os, json, urllib.request, urllib.parse, re, datetime, csv
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
           start_in = "${{ github.event.inputs.start_date }}".strip()
           end_in = "${{ github.event.inputs.end_date }}".strip()
           max_days = int("${{ github.event.inputs.max_days }}".strip() or "365")
+          include_daily = "${{ github.event.inputs.include_daily }}".strip().lower() in ("true", "1", "yes")
 
           print("Query:", query)
           print("Sources:", sources)
-          print("Start:", start_in, "| End:", end_in, "| max_days:", max_days)
+          print("Start:", start_in, "| End:", end_in, "| max_days:", max_days, "| include_daily:", include_daily)
 
           results = {"query": query, "sources": sources, "start": start_in, "end": end_in, "items": []}
+          daily_rows = []
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
           def fetch_json(url, headers=None, timeout=60):
@@ -167,6 +173,18 @@ jobs:
                                   for d_, val in v.items():
                                       if isinstance(val, (int, float)) and val > -100:
                                           all_vals.setdefault(k, []).append(val)
+                                      if include_daily:
+                                          # Parse date YYYYMMDD
+                                          try:
+                                              y, mo, da = int(d_[:4]), int(d_[4:6]), int(d_[6:8])
+                                              daily_rows.append({
+                                                  "date": f"{y:04d}-{mo:02d}-{da:02d}",
+                                                  "source": "NASA_POWER",
+                                                  "metric": k,
+                                                  "value": val if isinstance(val, (int, float)) else "",
+                                              })
+                                          except Exception:
+                                              pass
                       except Exception as e:
                           print("NASA POWER chunk error:", str(e)[:150])
                   if all_vals:
@@ -212,9 +230,19 @@ jobs:
                               if cur:
                                   current_weather = cur
                               daily = data.get("daily", {})
+                              times = daily.get("time", [])
                               for k, v in daily.items():
                                   if isinstance(v, list):
                                       all_daily.setdefault(k, []).extend(v)
+                                      if include_daily and k != "time":
+                                          for idx, val in enumerate(v):
+                                              date_str = times[idx] if idx < len(times) else ""
+                                              daily_rows.append({
+                                                  "date": date_str,
+                                                  "source": "OpenMeteo",
+                                                  "metric": k,
+                                                  "value": val if isinstance(val, (int, float)) else "",
+                                              })
                       except Exception as e:
                           print("OpenMeteo chunk error:", str(e)[:150])
                   if current_weather:
@@ -242,17 +270,28 @@ jobs:
                           print("OpenMeteo summary ok:", {k: v["avg"] for k, v in clean.items()})
 
           print("Total items:", len(results["items"]))
+          print("Daily rows:", len(daily_rows))
 
           os.makedirs("work", exist_ok=True)
           with open("work/soil-climate.json", "w", encoding="utf-8") as f:
               json.dump(results, f, ensure_ascii=False, indent=2)
 
+          if include_daily and daily_rows:
+              # Sort by date, source, metric
+              daily_rows.sort(key=lambda r: (r.get("date",""), r.get("source",""), r.get("metric","")))
+              with open("work/soil-climate-daily.csv", "w", newline="", encoding="utf-8") as f:
+                  writer = csv.DictWriter(f, fieldnames=["date","source","metric","value"])
+                  writer.writeheader()
+                  writer.writerows(daily_rows)
+              print("Daily CSV saved:", len(daily_rows), "rows")
+
           lines = []
           lines.append("Soil Climate Search Report")
           lines.append("Query: " + query)
           lines.append("Sources: " + ",".join(sources))
-          lines.append(f"Start: {start_in} | End: {end_in} | max_days: {max_days}")
+          lines.append(f"Start: {start_in} | End: {end_in} | max_days: {max_days} | include_daily: {include_daily}")
           lines.append("Total items: " + str(len(results["items"])))
+          lines.append("Daily rows: " + str(len(daily_rows)))
           lines.append("=" * 40)
           for i, it in enumerate(results["items"], 1):
               lines.append(f"[{i}] ({it.get('source','?')}) {it.get('title','')}")
@@ -270,6 +309,6 @@ jobs:
 
       - name: Upload results to Drive
         run: |
-          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "soil-climate.json" --include "soil-climate-report.txt" --progress
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "soil-climate*.json" --include "soil-climate*.txt" --include "soil-climate*.csv" --progress
           echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
           rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
