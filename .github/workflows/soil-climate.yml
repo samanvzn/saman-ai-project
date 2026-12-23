@@ -7,17 +7,25 @@ name: Soil Climate
         required: true
         default: "35.7,51.4"
       sources:
-        description: "منابع: nasa,openmeteo,chirps,worldclim,era5"
+        description: "منابع: nasa,openmeteo"
         required: false
         default: "nasa,openmeteo"
+      start_date:
+        description: "تاریخ شروع (YYYY-MM-DD) — اختیاری"
+        required: false
+        default: ""
+      end_date:
+        description: "تاریخ پایان (YYYY-MM-DD) — اختیاری"
+        required: false
+        default: ""
+      max_days:
+        description: "حداکثر روز در هر درخواست (برای بازه‌های طولانی)"
+        required: false
+        default: "365"
       output_dir:
         description: "پوشه خروجی در Drive"
         required: false
         default: "openwebui/results"
-      max_results:
-        description: "حداکثر نتیجه"
-        required: false
-        default: "10"
 jobs:
   search-climate:
     runs-on: ubuntu-latest
@@ -66,13 +74,15 @@ jobs:
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
-          max_results = int("${{ github.event.inputs.max_results }}".strip() or "10")
+          start_in = "${{ github.event.inputs.start_date }}".strip()
+          end_in = "${{ github.event.inputs.end_date }}".strip()
+          max_days = int("${{ github.event.inputs.max_days }}".strip() or "365")
 
           print("Query:", query)
           print("Sources:", sources)
-          print("Max results:", max_results)
+          print("Start:", start_in, "| End:", end_in, "| max_days:", max_days)
 
-          results = {"query": query, "sources": sources, "items": []}
+          results = {"query": query, "sources": sources, "start": start_in, "end": end_in, "items": []}
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
           def fetch_json(url, headers=None, timeout=30):
@@ -112,98 +122,109 @@ jobs:
           if lat is None or lon is None:
               print("ERROR: could not resolve coordinates for query")
           else:
-              # 1) NASA POWER - filter -999
+              if start_in and end_in:
+                  start = datetime.date.fromisoformat(start_in)
+                  end = datetime.date.fromisoformat(end_in)
+              else:
+                  end = datetime.date.today()
+                  start = end - datetime.timedelta(days=7)
+              print("Date range:", start, "to", end)
+
+              # Split into chunks of max_days
+              def date_chunks(start, end, max_days):
+                  cur = start
+                  while cur <= end:
+                      chunk_end = min(cur + datetime.timedelta(days=max_days-1), end)
+                      yield cur, chunk_end
+                      cur = chunk_end + datetime.timedelta(days=1)
+
+              # 1) NASA POWER
               if "nasa" in sources:
-                  try:
-                      end = datetime.date.today()
-                      start = end - datetime.timedelta(days=7)
-                      url = "https://power.larc.nasa.gov/api/temporal/daily/point"
-                      params = {
-                          "parameters": "PRECTOTCORR,T2M,T2M_MAX,T2M_MIN",
-                          "community": "AG",
-                          "longitude": lon,
-                          "latitude": lat,
-                          "start": start.strftime("%Y%m%d"),
-                          "end": end.strftime("%Y%m%d"),
-                          "format": "JSON",
-                      }
-                      full = url + "?" + urllib.parse.urlencode(params)
-                      data = fetch_json(full)
-                      if data and "properties" in data:
-                          props = data["properties"].get("parameter", {})
-                          summary = {}
-                          for k, v in props.items():
-                              # filter out fill value -999 and negative values
-                              vals = [x for x in v.values() if isinstance(x, (int, float)) and x > -100]
-                              if vals:
-                                  summary[k] = {"min": min(vals), "max": max(vals), "avg": sum(vals)/len(vals), "n": len(vals)}
-                          results["items"].append({
-                              "source": "NASA_POWER",
-                              "title": f"NASA POWER daily climate at {lat},{lon}",
-                              "lat": lat, "lon": lon,
-                              "summary": summary,
-                              "url": "https://power.larc.nasa.gov/",
-                          })
-                          print("NASA POWER ok:", {k: v["avg"] for k, v in summary.items()})
-                  except Exception as e:
-                      print("NASA POWER ERROR:", str(e)[:200])
+                  all_vals = {}
+                  for cs, ce in date_chunks(start, end, max_days):
+                      try:
+                          url = "https://power.larc.nasa.gov/api/temporal/daily/point"
+                          params = {
+                              "parameters": "PRECTOTCORR,T2M,T2M_MAX,T2M_MIN",
+                              "community": "AG",
+                              "longitude": lon,
+                              "latitude": lat,
+                              "start": cs.strftime("%Y%m%d"),
+                              "end": ce.strftime("%Y%m%d"),
+                              "format": "JSON",
+                          }
+                          full = url + "?" + urllib.parse.urlencode(params)
+                          data = fetch_json(full)
+                          if data and "properties" in data:
+                              props = data["properties"].get("parameter", {})
+                              for k, v in props.items():
+                                  for d_, val in v.items():
+                                      if isinstance(val, (int, float)) and val > -100:
+                                          all_vals.setdefault(k, []).append(val)
+                      except Exception as e:
+                          print("NASA POWER chunk error:", str(e)[:150])
+                  if all_vals:
+                      summary = {k: {"min": min(v), "max": max(v), "avg": sum(v)/len(v), "n": len(v)} for k, v in all_vals.items()}
+                      results["items"].append({
+                          "source": "NASA_POWER",
+                          "title": f"NASA POWER daily climate at {lat},{lon} ({start} to {end})",
+                          "lat": lat, "lon": lon,
+                          "summary": summary,
+                          "url": "https://power.larc.nasa.gov/",
+                      })
+                      print("NASA POWER ok:", {k: v["avg"] for k, v in summary.items()})
 
               # 2) Open-Meteo
               if "openmeteo" in sources:
-                  try:
-                      url = "https://api.open-meteo.com/v1/forecast"
-                      params = {
-                          "latitude": lat,
-                          "longitude": lon,
-                          "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum",
-                          "current_weather": "true",
-                          "timezone": "auto",
-                      }
-                      full = url + "?" + urllib.parse.urlencode(params)
-                      data = fetch_json(full)
-                      if data:
-                          cur = data.get("current_weather", {})
-                          results["items"].append({
-                              "source": "OpenMeteo",
-                              "title": f"Open-Meteo current weather at {lat},{lon}",
-                              "lat": lat, "lon": lon,
-                              "current": cur,
-                              "daily_summary": data.get("daily", {}),
-                              "url": "https://open-meteo.com/",
-                          })
-                          print("OpenMeteo ok:", cur.get("temperature"))
-                  except Exception as e:
-                      print("OpenMeteo ERROR:", str(e)[:200])
-
-              # 3) CHIRPS placeholder
-              if "chirps" in sources:
-                  results["items"].append({
-                      "source": "CHIRPS",
-                      "title": f"CHIRPS rainfall for {lat},{lon} (manual download required)",
-                      "url": "https://data.chc.ucsb.edu/products/CHIRPS-2.0/",
-                      "note": "CHIRPS requires manual download from UCSB server"
-                  })
-                  print("CHIRPS placeholder added")
-
-              # 4) WorldClim placeholder
-              if "worldclim" in sources:
-                  results["items"].append({
-                      "source": "WorldClim",
-                      "title": f"WorldClim bioclimatic variables for {lat},{lon} (manual download required)",
-                      "url": "https://www.worldclim.org/data/worldclim21.html",
-                      "note": "WorldClim requires manual download or API access via rasters"
-                  })
-                  print("WorldClim placeholder added")
-
-              # 5) ERA5 placeholder
-              if "era5" in sources:
-                  results["items"].append({
-                      "source": "ERA5",
-                      "title": f"ERA5 reanalysis for {lat},{lon} (requires CDS API key)",
-                      "url": "https://cds.climate.copernicus.eu/",
-                      "note": "ERA5 requires CDS API key (free) and cdsapi package"
-                  })
-                  print("ERA5 placeholder added")
+                  all_daily = {}
+                  for cs, ce in date_chunks(start, end, max_days):
+                      try:
+                          if start_in and end_in:
+                              url = "https://archive-api.open-meteo.com/v1/archive"
+                              params = {
+                                  "latitude": lat,
+                                  "longitude": lon,
+                                  "start_date": cs.isoformat(),
+                                  "end_date": ce.isoformat(),
+                                  "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum",
+                                  "timezone": "auto",
+                              }
+                          else:
+                              url = "https://api.open-meteo.com/v1/forecast"
+                              params = {
+                                  "latitude": lat,
+                                  "longitude": lon,
+                                  "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum",
+                                  "current_weather": "true",
+                                  "timezone": "auto",
+                              }
+                          full = url + "?" + urllib.parse.urlencode(params)
+                          data = fetch_json(full)
+                          if data:
+                              cur = data.get("current_weather", {})
+                              daily = data.get("daily", {})
+                              for k, v in daily.items():
+                                  if isinstance(v, list):
+                                      all_daily.setdefault(k, []).extend([x for x in v if x is not None])
+                              if cur:
+                                  results["items"].append({
+                                      "source": "OpenMeteo",
+                                      "title": f"Open-Meteo current weather at {lat},{lon}",
+                                      "lat": lat, "lon": lon,
+                                      "current": cur,
+                                      "url": "https://open-meteo.com/",
+                                  })
+                      except Exception as e:
+                          print("OpenMeteo chunk error:", str(e)[:150])
+                  if all_daily:
+                      results["items"].append({
+                          "source": "OpenMeteo",
+                          "title": f"Open-Meteo daily climate at {lat},{lon} ({start} to {end})",
+                          "lat": lat, "lon": lon,
+                          "daily_summary": {k: {"min": min(v), "max": max(v), "avg": sum(v)/len(v), "n": len(v)} for k, v in all_daily.items() if v},
+                          "url": "https://open-meteo.com/",
+                      })
+                      print("OpenMeteo summary ok")
 
           print("Total items:", len(results["items"]))
 
@@ -215,13 +236,16 @@ jobs:
           lines.append("Soil Climate Search Report")
           lines.append("Query: " + query)
           lines.append("Sources: " + ",".join(sources))
+          lines.append(f"Start: {start_in} | End: {end_in} | max_days: {max_days}")
           lines.append("Total items: " + str(len(results["items"])))
           lines.append("=" * 40)
           for i, it in enumerate(results["items"], 1):
               lines.append(f"[{i}] ({it.get('source','?')}) {it.get('title','')}")
               lines.append(f"    URL: {it.get('url','')}")
               if it.get("summary"):
-                  lines.append(f"    Summary: {json.dumps(it['summary'], ensure_ascii=False)[:200]}")
+                  lines.append(f"    Summary: {json.dumps(it['summary'], ensure_ascii=False)[:300]}")
+              if it.get("daily_summary"):
+                  lines.append(f"    Daily summary: {json.dumps(it['daily_summary'], ensure_ascii=False)[:300]}")
               if it.get("current"):
                   lines.append(f"    Current: {json.dumps(it['current'], ensure_ascii=False)[:200]}")
           with open("work/soil-climate-report.txt", "w", encoding="utf-8") as f:
