@@ -7,9 +7,9 @@ name: Soil Clay Mineralogy
         required: true
         default: "kaolinite"
       sources:
-        description: "منابع: webmineral,clays"
+        description: "منابع: webmineral,handbook,geology"
         required: false
-        default: "webmineral,clays"
+        default: "webmineral,handbook"
       max_results:
         description: "حداکثر نتیجه"
         required: false
@@ -32,7 +32,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests beautifulsoup4
+          pip install requests beautifulsoup4 pypdf
 
       - name: Setup rclone
         env:
@@ -62,8 +62,9 @@ jobs:
       - name: Run clay mineralogy search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re
+          import os, json, urllib.request, urllib.parse, re, time, io
           from bs4 import BeautifulSoup
+          from pypdf import PdfReader
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
@@ -76,88 +77,116 @@ jobs:
           results = {"query": query, "sources": sources, "items": []}
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-          def fetch_text(url, headers=None, timeout=30):
+          def fetch(url, headers=None, timeout=30):
               h = {"User-Agent": BROWSER_UA}
               if headers:
                   h.update(headers)
               req = urllib.request.Request(url, headers=h)
               try:
                   with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return r.read().decode("utf-8", errors="ignore")
+                      return r.read()
               except Exception as e:
-                  print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
-                  return ""
+                  print("FETCH ERROR:", url[:100], str(e)[:150])
+                  return None
 
           # 1) Webmineral
           if "webmineral" in sources:
               try:
                   mineral = query.strip().capitalize()
                   url = f"https://webmineral.com/data/{urllib.parse.quote(mineral)}.shtml"
-                  html = fetch_text(url)
-                  print("Webmineral html len:", len(html))
-                  if html:
-                      soup = BeautifulSoup(html, "html.parser")
-                      title = soup.title.get_text(strip=True) if soup.title else mineral
-                      text = soup.get_text(" ", strip=True)
-                      # Try multiple formula patterns
-                      formula = ""
-                      for pat in [
-                          r"Chemical Formula:\s*([A-Za-z0-9\(\)\[\]\+\-\.\s]{2,100})",
-                          r"Formula:\s*([A-Za-z0-9\(\)\[\]\+\-\.\s]{2,100})",
-                          r"<td[^>]*>([A-Z][a-z]?[0-9]*(?:[A-Z][a-z]?[0-9]*)+)</td>"
-                      ]:
-                          m = re.search(pat, text if "td" not in pat else html, re.S)
-                          if m:
-                              formula = m.group(1).strip()
-                              if len(formula) > 1:
-                                  break
-                      crystal = ""
-                      m2 = re.search(r"Crystal System:\s*(\w+)", text)
-                      if m2:
-                          crystal = m2.group(1)
-                      results["items"].append({
-                          "source": "Webmineral",
-                          "title": title[:300],
-                          "formula": formula[:200],
-                          "crystal_system": crystal,
-                          "url": url,
-                      })
-                      print("Webmineral hit:", title[:80], "| formula:", formula[:60])
+                  html_bytes = fetch(url)
+                  if html_bytes:
+                      html = html_bytes.decode("utf-8", errors="ignore")
+                      print("Webmineral html len:", len(html))
+                      if len(html) > 500:
+                          soup = BeautifulSoup(html, "html.parser")
+                          title = soup.title.get_text(strip=True) if soup.title else mineral
+                          text = soup.get_text(" ", strip=True)
+                          formula = ""
+                          for pat in [
+                              r"Chemical Formula:\s*([A-Za-z0-9\(\)\[\]\+\-\.\s]{2,100})",
+                              r"Formula:\s*([A-Za-z0-9\(\)\[\]\+\-\.\s]{2,100})",
+                          ]:
+                              m = re.search(pat, text)
+                              if m:
+                                  formula = m.group(1).strip()
+                                  if len(formula) > 1:
+                                      break
+                          crystal = ""
+                          m2 = re.search(r"Crystal System:\s*(\w+)", text)
+                          if m2:
+                              crystal = m2.group(1)
+                          results["items"].append({
+                              "source": "Webmineral",
+                              "title": title[:300],
+                              "formula": formula[:200],
+                              "crystal_system": crystal,
+                              "url": url,
+                          })
+                          print("Webmineral hit:", title[:80], "| formula:", formula[:60])
+                      else:
+                          print("Webmineral page too small (likely empty/redirect):", len(html))
+                  time.sleep(2)
               except Exception as e:
                   print("Webmineral ERROR:", str(e)[:200])
 
-          # 2) Clay Minerals Society (clays.org/?s=query)
-          if "clays" in sources:
+          # 2) Handbook of Mineralogy (PDF)
+          if "handbook" in sources:
               try:
-                  url = f"https://clays.org/?s={urllib.parse.quote(query)}"
-                  html = fetch_text(url)
-                  print("CMS html len:", len(html))
-                  if html:
-                      soup = BeautifulSoup(html, "html.parser")
-                      count = 0
-                      for a in soup.find_all("a", href=True):
-                          txt = a.get_text(strip=True)
-                          if query.lower() in txt.lower() and len(txt) > 3:
-                              href = a["href"]
-                              full_url = href if href.startswith("http") else "https://clays.org" + href
-                              results["items"].append({
-                                  "source": "ClayMineralsSociety",
-                                  "title": txt[:300],
-                                  "url": full_url,
-                              })
-                              count += 1
-                              if count >= max_results:
-                                  break
-                      print("CMS hits:", count)
-                      if count == 0:
+                  # Try alternative names
+                  alternatives = [query.lower(), query.lower().replace("paligorskite", "palygorskite")]
+                  found = False
+                  for alt in alternatives:
+                      url = f"https://www.handbookofmineralogy.org/pdfs/{alt}.pdf"
+                      pdf_bytes = fetch(url)
+                      if pdf_bytes and pdf_bytes[:4] == b"%PDF":
+                          print("Handbook PDF len:", len(pdf_bytes))
+                          text = ""
+                          try:
+                              reader = PdfReader(io.BytesIO(pdf_bytes))
+                              for page in reader.pages[:3]:
+                                  text += (page.extract_text() or "") + "\n"
+                          except Exception as e:
+                              print("PDF extract error:", str(e)[:150])
+                          # Extract formula from text
+                          formula = ""
+                          m = re.search(r"Formula:\s*([^\n]+)", text)
+                          if m:
+                              formula = m.group(1).strip()[:200]
                           results["items"].append({
-                              "source": "ClayMineralsSociety",
-                              "title": f"Clay Minerals Society (search: {query})",
+                              "source": "Handbook of Mineralogy",
+                              "title": f"Handbook PDF: {alt}",
+                              "formula": formula,
                               "url": url,
+                              "pdf_text_preview": text[:500],
                           })
-                          print("CMS fallback added")
+                          print("Handbook hit:", alt, "| formula:", formula[:60])
+                          found = True
+                          time.sleep(5)  # rate limit
+                          break
+                  if not found:
+                      print("Handbook: no PDF found for alternatives")
               except Exception as e:
-                  print("CMS ERROR:", str(e)[:200])
+                  print("Handbook ERROR:", str(e)[:200])
+
+          # 3) Geology.com (optional)
+          if "geology" in sources:
+              try:
+                  url = f"https://geology.com/minerals/{query.lower()}.shtml"
+                  html_bytes = fetch(url)
+                  if html_bytes and len(html_bytes) > 500:
+                      html = html_bytes.decode("utf-8", errors="ignore")
+                      soup = BeautifulSoup(html, "html.parser")
+                      title = soup.title.get_text(strip=True) if soup.title else query
+                      results["items"].append({
+                          "source": "Geology.com",
+                          "title": title[:300],
+                          "url": url,
+                      })
+                      print("Geology.com hit:", title[:80])
+                  time.sleep(1)
+              except Exception as e:
+                  print("Geology.com ERROR:", str(e)[:200])
 
           print("Total items:", len(results["items"]))
 
@@ -177,6 +206,8 @@ jobs:
                   lines.append(f"    Formula: {it['formula']}")
               if it.get("crystal_system"):
                   lines.append(f"    Crystal system: {it['crystal_system']}")
+              if it.get("pdf_text_preview"):
+                  lines.append(f"    PDF preview: {it['pdf_text_preview'][:200]}")
               lines.append(f"    URL: {it.get('url','')}")
           with open("work/soil-clay-mineralogy-report.txt", "w", encoding="utf-8") as f:
               f.write("\n".join(lines))
