@@ -1,0 +1,186 @@
+name: Iran Soil Sources
+"on":
+  workflow_dispatch:
+    inputs:
+      query:
+        description: "عبارت جستجو (فارسی یا انگلیسی)"
+        required: true
+        default: "کربن آلی خاک"
+      sources:
+        description: "منابع: soil-science,gsi"
+        required: false
+        default: "soil-science,gsi"
+      max_results:
+        description: "حداکثر نتیجه در هر منبع"
+        required: false
+        default: "10"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results"
+jobs:
+  search-iran-soil:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          try:
+              decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+              if "[gdrive1]" in decoded or "type = drive" in decoded:
+                  print("DECODED_BASE64: yes")
+                  with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+                      f.write(decoded)
+                  os._exit(0)
+          except Exception:
+              pass
+          print("RAW_PLAIN: yes")
+          with open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8") as f:
+              f.write(raw)
+          DEC
+          echo "conf lines: $(wc -l < ~/.config/rclone/rclone.conf)"
+          rclone listremotes
+
+      - name: Run Iran soil sources search
+        run: |
+          python3 - << 'PYEOF2'
+          import os, json, urllib.request, urllib.parse, re, time
+          from bs4 import BeautifulSoup
+
+          query = "${{ github.event.inputs.query }}".strip()
+          sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
+          max_results = int("${{ github.event.inputs.max_results }}".strip() or "10")
+
+          print("Query:", query)
+          print("Sources:", sources)
+          print("Max results:", max_results)
+
+          results = {"query": query, "sources": sources, "items": []}
+          BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+          def fetch_text(url, headers=None, timeout=30):
+              h = {"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml"}
+              if headers:
+                  h.update(headers)
+              req = urllib.request.Request(url, headers=h)
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.read().decode("utf-8", errors="ignore")
+              except Exception as e:
+                  print("FETCH ERROR:", url[:100], str(e)[:150])
+                  return ""
+
+          # 1) soil-science.ir
+          if "soil-science" in sources:
+              try:
+                  # Try WordPress-style search first
+                  url = f"https://soil-science.ir/?s={urllib.parse.quote(query)}"
+                  html = fetch_text(url)
+                  print("soil-science html len:", len(html))
+                  if html:
+                      soup = BeautifulSoup(html, "html.parser")
+                      count = 0
+                      # Look for article links / titles
+                      for a in soup.find_all("a", href=True):
+                          txt = a.get_text(strip=True)
+                          if len(txt) > 5 and (query.lower() in txt.lower() or count < max_results):
+                              href = a["href"]
+                              if any(k in href.lower() for k in ["article", "news", "content", "post", "paper"]):
+                                  if href.startswith("/"):
+                                      href = "https://soil-science.ir" + href
+                                  results["items"].append({
+                                      "source": "soil-science.ir",
+                                      "title": txt[:300],
+                                      "url": href,
+                                  })
+                                  count += 1
+                                  if count >= max_results:
+                                      break
+                      print("soil-science hits:", count)
+                      if count == 0:
+                          results["items"].append({
+                              "source": "soil-science.ir",
+                              "title": f"جستجو در انجمن علوم خاک ایران: {query}",
+                              "url": url,
+                          })
+                          print("soil-science fallback added")
+              except Exception as e:
+                  print("soil-science ERROR:", str(e)[:200])
+
+          # 2) gsi.ir
+          if "gsi" in sources:
+              try:
+                  url = f"https://gsi.ir/fa/search?q={urllib.parse.quote(query)}"
+                  html = fetch_text(url)
+                  print("gsi html len:", len(html))
+                  if html:
+                      soup = BeautifulSoup(html, "html.parser")
+                      count = 0
+                      for a in soup.find_all("a", href=True):
+                          txt = a.get_text(strip=True)
+                          if len(txt) > 5 and (query.lower() in txt.lower() or count < max_results):
+                              href = a["href"]
+                              if href.startswith("/"):
+                                  href = "https://gsi.ir" + href
+                              results["items"].append({
+                                  "source": "gsi.ir",
+                                  "title": txt[:300],
+                                  "url": href,
+                              })
+                              count += 1
+                              if count >= max_results:
+                                  break
+                      print("gsi hits:", count)
+                      if count == 0:
+                          results["items"].append({
+                              "source": "gsi.ir",
+                              "title": f"جستجو در سازمان زمین‌شناسی: {query}",
+                              "url": url,
+                          })
+                          print("gsi fallback added")
+              except Exception as e:
+                  print("gsi ERROR:", str(e)[:200])
+
+          print("Total items:", len(results["items"]))
+
+          os.makedirs("work", exist_ok=True)
+          with open("work/iran-soil-sources.json", "w", encoding="utf-8") as f:
+              json.dump(results, f, ensure_ascii=False, indent=2)
+
+          lines = []
+          lines.append("Iran Soil Sources Search Report")
+          lines.append("Query: " + query)
+          lines.append("Sources: " + ",".join(sources))
+          lines.append("Total items: " + str(len(results["items"])))
+          lines.append("=" * 40)
+          for i, it in enumerate(results["items"], 1):
+              lines.append(f"[{i}] ({it.get('source','?')}) {it.get('title','')}")
+              lines.append(f"    URL: {it.get('url','')}")
+          with open("work/iran-soil-sources-report.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          print("Report written")
+          PYEOF2
+
+      - name: Upload results to Drive
+        run: |
+          rclone copy work/ "gdrive1:${{ github.event.inputs.output_dir }}/" --include "iran-soil-sources.json" --include "iran-soil-sources-report.txt" --progress
+          echo "Uploaded to gdrive1:${{ github.event.inputs.output_dir }}/"
+          rclone ls "gdrive1:${{ github.event.inputs.output_dir }}/" | tail -20
