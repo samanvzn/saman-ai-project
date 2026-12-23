@@ -3,7 +3,7 @@ name: Video Analyzer
   workflow_dispatch:
     inputs:
       url:
-        description: 'Video URL (YouTube, Instagram, etc.)'
+        description: 'Video URL (YouTube, Instagram, etc.) or Drive path'
         required: true
         type: string
       output_name:
@@ -21,6 +21,16 @@ name: Video Analyzer
         required: false
         default: '30'
         type: string
+      language:
+        description: 'Language for Whisper (fa, en, auto)'
+        required: false
+        default: 'fa'
+        type: string
+      whisper_model:
+        description: 'Whisper model (tiny, base, small, medium, large)'
+        required: false
+        default: 'medium'
+        type: string
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -29,7 +39,7 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install yt-dlp google-generativeai
+          pip install yt-dlp google-generativeai openai-whisper
           curl https://rclone.org/install.sh | sudo bash
       - env:
           RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG_CONTENT }}
@@ -42,17 +52,34 @@ jobs:
           OUTPUT_NAME: ${{ github.event.inputs.output_name }}
           MAX_FRAMES: ${{ github.event.inputs.max_frames }}
           FRAME_INTERVAL: ${{ github.event.inputs.frame_interval }}
+          LANGUAGE: ${{ github.event.inputs.language }}
+          WHISPER_MODEL: ${{ github.event.inputs.whisper_model }}
         run: |
           mkdir -p /tmp/video && cd /tmp/video
-          echo "=== دانلود زیرنویس ==="
-          yt-dlp --write-auto-sub --sub-lang en,fa --skip-download --sub-format vtt -o "sub" "$URL" 2>&1 | tail -5 || true
-          echo "=== دانلود کل ویدئو (تا ۳۰ دقیقه) ==="
-          yt-dlp -f "bv*[height<=360]+ba" --merge-output-format mp4 --download-sections "*0-1800" -o "video.mp4" "$URL" 2>&1 | tail -10
+          echo "=== دانلود ویدئو ==="
+          if [[ "$URL" == http* ]]; then
+            yt-dlp --write-auto-sub --sub-lang en,fa --skip-download --sub-format vtt -o "sub" "$URL" 2>&1 | tail -5 || true
+            yt-dlp -f "bv*[height<=360]+ba" --merge-output-format mp4 --download-sections "*0-1800" -o "video.mp4" "$URL" 2>&1 | tail -10
+          else
+            echo "Drive path: $URL"
+            rclone copyto "gdrive1:$URL" video.mp4 --progress
+          fi
           echo "=== استخراج فریم‌ها ==="
           ffmpeg -i video.mp4 -vf "fps=1/$FRAME_INTERVAL" frame_%03d.jpg 2>&1 | tail -5 || true
-          ls -la
+          echo "=== استخراج صدا ==="
+          ffmpeg -i video.mp4 -vn -acodec pcm_s16le audio.wav 2>&1 | tail -5
+          echo "=== تبدیل صدا به متن با Whisper ==="
+          if [ "$LANGUAGE" = "auto" ]; then
+            whisper audio.wav --model "$WHISPER_MODEL" --output_dir . --output_format txt 2>&1 | tail -10
+          else
+            whisper audio.wav --language "$LANGUAGE" --model "$WHISPER_MODEL" --output_dir . --output_format txt 2>&1 | tail -10
+          fi
           echo "=== آپلود ویدئو ==="
           rclone copyto /tmp/video/video.mp4 "gdrive1:${OUTPUT_NAME}.mp4" --checksum || true
+          echo "=== آپلود متن Whisper ==="
+          if [ -f audio.txt ]; then
+            rclone copyto /tmp/video/audio.txt "gdrive1:${OUTPUT_NAME}-transcript.txt" --checksum || true
+          fi
           echo "=== تحلیل با Gemini ==="
-          python3 -c "import os,glob,re,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-3.5-flash-lite'); frames=sorted(glob.glob('frame_*.jpg'))[:int(os.environ['MAX_FRAMES'])]; print('Frames:', len(frames)); subs=glob.glob('*.vtt'); sub_text=open(subs[0],'r',errors='replace').read() if subs else ''; sub_text=re.sub(r'[0-9:.]+ --> [0-9:.]+','',sub_text); sub_text=re.sub(r'\s+',' ',sub_text)[:8000]; content=['Analyze this video in Persian: topic, key points, full description.']+[{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in frames]; content.append('Subtitle: '+sub_text) if sub_text else None; r=model.generate_content(content); open('/tmp/result.txt','w').write('Video analysis: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Saved')"
+          python3 -c "import os,glob,re,google.generativeai as genai; genai.configure(api_key=os.environ['GEMINI_KEY']); model=genai.GenerativeModel('gemini-3.5-flash-lite'); frames=sorted(glob.glob('frame_*.jpg'))[:int(os.environ['MAX_FRAMES'])]; print('Frames:', len(frames)); subs=glob.glob('*.vtt'); sub_text=open(subs[0],'r',errors='replace').read() if subs else ''; sub_text=re.sub(r'[0-9:.]+ --> [0-9:.]+','',sub_text); sub_text=re.sub(r'\s+',' ',sub_text)[:8000]; whisper_text=open('audio.txt','r',errors='replace').read() if os.path.exists('audio.txt') else ''; whisper_text=re.sub(r'\s+',' ',whisper_text)[:8000]; content=['Analyze this video in Persian: topic, key points, full description.']+[{'mime_type':'image/jpeg','data':open(f,'rb').read()} for f in frames]; content.append('Subtitle: '+sub_text) if sub_text else None; content.append('Whisper transcript: '+whisper_text) if whisper_text else None; r=model.generate_content(content); open('/tmp/result.txt','w').write('Video analysis: '+os.environ['URL']+chr(10)+chr(10)+r.text); print('Saved')"
           rclone copyto /tmp/result.txt "gdrive1:${OUTPUT_NAME}.txt" --checksum
