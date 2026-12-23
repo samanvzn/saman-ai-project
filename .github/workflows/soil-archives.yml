@@ -3,7 +3,7 @@ name: Soil Archives
   workflow_dispatch:
     inputs:
       query:
-        description: "عبارت جستجو (مثل SOTER یا WRB)"
+        description: "عبارت جستجو"
         required: true
         default: "SOTER"
       max_results:
@@ -62,7 +62,7 @@ jobs:
       - name: Run soil archives search
         run: |
           python3 - << 'PYEOF2'
-          import os, json, urllib.request, urllib.parse, re
+          import os, json, urllib.request, urllib.parse
 
           query = "${{ github.event.inputs.query }}".strip()
           sources = "${{ github.event.inputs.sources }}".strip().lower().split(",")
@@ -75,114 +75,40 @@ jobs:
           results = {"query": query, "sources": sources, "items": []}
           BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-          def fetch_json(url, headers=None, timeout=30):
-              h = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
-              if headers:
-                  h.update(headers)
-              req = urllib.request.Request(url, headers=h)
+          def isric_search(q, label):
               try:
-                  with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return json.loads(r.read().decode("utf-8", errors="ignore"))
+                  url = "https://data.isric.org/srv/api/search/records/_search"
+                  body = json.dumps({
+                      "query": {"query_string": {"query": q}},
+                      "size": max_results
+                  }).encode()
+                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": BROWSER_UA, "Accept": "application/json"})
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                  hits = data.get("hits", {}).get("hits", [])
+                  count = 0
+                  for h in hits[:max_results]:
+                      src = h.get("_source", {})
+                      title_obj = src.get("resourceTitleObject", {})
+                      title = title_obj.get("default", "") if isinstance(title_obj, dict) else str(title_obj)
+                      mid = src.get("metadataIdentifier", h.get("_id", ""))
+                      results["items"].append({
+                          "source": label,
+                          "title": str(title)[:300],
+                          "url": f"https://data.isric.org/srv/api/records/{mid}",
+                          "id": mid,
+                      })
+                      count += 1
+                  print(f"{label} hits:", len(hits))
               except Exception as e:
-                  print("FETCH_JSON ERROR:", url[:100], str(e)[:150])
-                  return None
+                  print(f"{label} ERROR:", str(e)[:200])
 
-          def fetch_text(url, headers=None, timeout=30):
-              h = {"User-Agent": BROWSER_UA}
-              if headers:
-                  h.update(headers)
-              req = urllib.request.Request(url, headers=h)
-              try:
-                  with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return r.read().decode("utf-8", errors="ignore")
-              except Exception as e:
-                  print("FETCH_TEXT ERROR:", url[:100], str(e)[:150])
-                  return ""
-
-          # 1) GloSIS - search via ISRIC GeoNetwork for GloSIS datasets
           if "glosis" in sources:
-              try:
-                  url = "https://data.isric.org/srv/api/search/records/_search"
-                  q = f"GloSIS {query}".strip()
-                  body = json.dumps({
-                      "query": {"query_string": {"query": q}},
-                      "size": max_results
-                  }).encode()
-                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": BROWSER_UA, "Accept": "application/json"})
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
-                  hits = data.get("hits", {}).get("hits", [])
-                  for h in hits[:max_results]:
-                      src = h.get("_source", {})
-                      title_obj = src.get("resourceTitleObject", {})
-                      title = title_obj.get("default", "") if isinstance(title_obj, dict) else str(title_obj)
-                      mid = src.get("metadataIdentifier", h.get("_id", ""))
-                      results["items"].append({
-                          "source": "GloSIS",
-                          "title": str(title)[:300],
-                          "url": f"https://data.isric.org/srv/api/records/{mid}",
-                          "id": mid,
-                      })
-                  print("GloSIS hits:", len(hits))
-              except Exception as e:
-                  print("GloSIS ERROR:", str(e)[:200])
-
-          # 2) SOTER - same GeoNetwork ISRIC, query SOTER
+              isric_search(f"GloSIS {query}".strip(), "GloSIS")
           if "soter" in sources:
-              try:
-                  url = "https://data.isric.org/srv/api/search/records/_search"
-                  q = f"SOTER {query}".strip()
-                  body = json.dumps({
-                      "query": {"query_string": {"query": q}},
-                      "size": max_results
-                  }).encode()
-                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": BROWSER_UA, "Accept": "application/json"})
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      data = json.loads(r.read().decode("utf-8", errors="ignore"))
-                  hits = data.get("hits", {}).get("hits", [])
-                  for h in hits[:max_results]:
-                      src = h.get("_source", {})
-                      title_obj = src.get("resourceTitleObject", {})
-                      title = title_obj.get("default", "") if isinstance(title_obj, dict) else str(title_obj)
-                      mid = src.get("metadataIdentifier", h.get("_id", ""))
-                      results["items"].append({
-                          "source": "SOTER",
-                          "title": str(title)[:300],
-                          "url": f"https://data.isric.org/srv/api/records/{mid}",
-                          "id": mid,
-                      })
-                  print("SOTER hits:", len(hits))
-              except Exception as e:
-                  print("SOTER ERROR:", str(e)[:200])
-
-          # 3) WRB - via DuckDuckGo site:iuss.org / site:fao.org
+              isric_search(f"SOTER {query}".strip(), "SOTER")
           if "wrb" in sources:
-              try:
-                  # Try IUSS first
-                  q = urllib.parse.quote(f"site:iuss.org wrb {query}")
-                  url = f"https://html.duckduckgo.com/html/?q={q}"
-                  html = fetch_text(url, headers={"Accept": "text/html,application/xhtml+xml"})
-                  links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
-                  for href, title_html in links[:max_results]:
-                      title = re.sub(r"<[^>]+>", "", title_html).strip()
-                      title = re.sub(r"\s+", " ", title)
-                      # decode DDG redirect
-                      if "uddg=" in href:
-                          try:
-                              qs = urllib.parse.urlparse(href).query
-                              params = urllib.parse.parse_qs(qs)
-                              if "uddg" in params:
-                                  href = urllib.parse.unquote(params["uddg"][0])
-                          except Exception:
-                              pass
-                      results["items"].append({
-                          "source": "WRB/IUSS",
-                          "title": title[:300],
-                          "url": href,
-                      })
-                  print("WRB (IUSS) hits:", len(links))
-              except Exception as e:
-                  print("WRB ERROR:", str(e)[:200])
+              isric_search(f"WRB {query}".strip(), "WRB")
 
           print("Total items:", len(results["items"]))
 
