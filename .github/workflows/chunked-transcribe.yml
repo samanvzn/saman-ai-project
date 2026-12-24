@@ -89,7 +89,7 @@ jobs:
             rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
           done < work/my_files.txt
 
-      - name: Split and transcribe in chunks (per file folder)
+      - name: Split and transcribe in chunks (safe names, quoted paths)
         env:
           CHUNK_MINUTES: ${{ github.event.inputs.chunk_minutes }}
           WHISPER_MODEL: ${{ github.event.inputs.whisper_model }}
@@ -99,30 +99,27 @@ jobs:
           for f in *; do
             [ -f "$f" ] || continue
             base="${f%.*}"
-            echo "=== Processing: $f ==="
-            outdir="../text/${base}"
+            safe=$(echo "$base" | tr ' ' '_')
+            echo "=== Processing: $f (safe: $safe) ==="
+            outdir="../text/${safe}"
             mkdir -p "$outdir"
-            mkdir -p "../parts/${base}"
-            ffmpeg -i "$f" -f segment -segment_time $((CHUNK_MINUTES * 60)) -c copy "../parts/${base}/part_%03d.mp3" 2>&1 | tail -3 || true
-            echo "Parts in ../parts/${base}:"
-            ls -la "../parts/${base}/"
-            # transcribe each part into its own output file
-            for p in ../parts/${base}/*.mp3; do
-              echo "  Transcribing: $p"
+            partsdir="../parts/${safe}"
+            mkdir -p "$partsdir"
+            ffmpeg -i "$f" -f segment -segment_time $((CHUNK_MINUTES * 60)) -c copy "${partsdir}/part_%03d.mp3" 2>&1 | tail -3 || true
+            echo "Parts in ${partsdir}:"
+            ls -la "${partsdir}/"
+            for p in "${partsdir}"/*.mp3; do
+              [ -f "$p" ] || continue
               pbase=$(basename "$p" .mp3)
+              echo "  Transcribing: $p"
               whisper "$p" --model "$WHISPER_MODEL" --output_dir "$outdir" --output_format txt --verbose False 2>&1 | tail -3
-              # Rename output if whisper used original basename
-              if [ -f "${outdir}/${pbase}.txt" ]; then
-                # already correct name
-                :
-              fi
             done
-            # Merge parts in order
-            > "${outdir}/${base}.txt"
-            for part in $(ls "${outdir}"/part_*.txt 2>/dev/null | sort); do
-              echo "=== Part: $part ===" >> "${outdir}/${base}.txt"
-              cat "$part" >> "${outdir}/${base}.txt"
-              echo "" >> "${outdir}/${base}.txt"
+            > "${outdir}/${safe}.txt"
+            for part in "${outdir}"/part_*.txt; do
+              [ -f "$part" ] || continue
+              echo "=== Part: $(basename "$part") ===" >> "${outdir}/${safe}.txt"
+              cat "$part" >> "${outdir}/${safe}.txt"
+              echo "" >> "${outdir}/${safe}.txt"
             done
             echo "=== Done: $f ==="
           done
