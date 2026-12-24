@@ -70,134 +70,155 @@ jobs:
           MAX_IMAGES: ${{ github.event.inputs.max_images }}
         run: |
           python3 - << 'PY'
-          import os, json, zipfile, io, time, re
+          import os, sys, json, zipfile, io, time, re, traceback
           from bs4 import BeautifulSoup
           import google.generativeai as genai
 
-          raw_keys = os.environ.get("GEMINI_API_KEYS", "")
-          keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
-          if not keys:
-              single = os.environ.get("GEMINI_API_KEY", "").strip()
-              if single:
-                  keys = [single]
-          print("Total Gemini keys:", len(keys))
-          if not keys:
-              raise RuntimeError("No Gemini API key found")
+          def log(*a):
+              print(*a, flush=True)
 
-          key_index = 0
-          def configure_key():
-              global key_index
-              genai.configure(api_key=keys[key_index % len(keys)])
-              return key_index % len(keys)
+          try:
+              raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+              keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+              if not keys:
+                  single = os.environ.get("GEMINI_API_KEY", "").strip()
+                  if single:
+                      keys = [single]
+              log("Total Gemini keys:", len(keys))
+              if not keys:
+                  raise RuntimeError("No Gemini API key found")
 
-          model_name = os.environ["GEMINI_MODEL"]
-          max_images = int(os.environ["MAX_IMAGES"]) if os.environ["MAX_IMAGES"] else 0
+              key_index = 0
+              def configure_key():
+                  global key_index
+                  genai.configure(api_key=keys[key_index % len(keys)])
+                  return key_index % len(keys)
 
-          out_dir = "work/epub_out"
-          images_dir = os.path.join(out_dir, "images")
-          os.makedirs(images_dir, exist_ok=True)
+              model_name = os.environ["GEMINI_MODEL"]
+              max_images = int(os.environ["MAX_IMAGES"]) if os.environ["MAX_IMAGES"] else 0
 
-          epub_path = "work/book.epub"
-          z = zipfile.ZipFile(epub_path)
+              out_dir = "work/epub_out"
+              images_dir = os.path.join(out_dir, "images")
+              os.makedirs(images_dir, exist_ok=True)
 
-          # 1) Extract text from HTML/XHTML files
-          html_files = [n for n in z.namelist() if n.lower().endswith((".html", ".xhtml", ".htm"))]
-          print("HTML files:", len(html_files))
-          full_text = []
-          for hf in html_files:
-              try:
-                  raw = z.read(hf).decode("utf-8", errors="ignore")
-                  soup = BeautifulSoup(raw, "html.parser")
-                  txt = soup.get_text(" ", strip=True)
-                  if txt:
-                      full_text.append(f"\n\n===== {hf} =====\n" + txt)
-              except Exception as e:
-                  print("HTML error:", hf, str(e)[:100])
-          text_all = "\n".join(full_text)
-          with open(os.path.join(out_dir, "book-text.txt"), "w", encoding="utf-8") as f:
-              f.write(text_all)
-          print("Total text length:", len(text_all))
+              epub_path = "work/book.epub"
+              z = zipfile.ZipFile(epub_path)
 
-          # 2) Extract images
-          img_exts = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
-          img_files = [n for n in z.namelist() if n.lower().endswith(img_exts)]
-          print("Image files:", len(img_files))
+              # 1) Extract text from HTML/XHTML files
+              html_files = [n for n in z.namelist() if n.lower().endswith((".html", ".xhtml", ".htm"))]
+              log("HTML files:", len(html_files))
+              full_text = []
+              for hf in html_files:
+                  try:
+                      raw = z.read(hf).decode("utf-8", errors="ignore")
+                      soup = BeautifulSoup(raw, "html.parser")
+                      txt = soup.get_text(" ", strip=True)
+                      if txt:
+                          full_text.append(f"\n\n===== {hf} =====\n" + txt)
+                  except Exception as e:
+                      log("HTML error:", hf, str(e)[:100])
+              text_all = "\n".join(full_text)
+              text_path = os.path.join(out_dir, "book-text.txt")
+              with open(text_path, "w", encoding="utf-8") as f:
+                  f.write(text_all)
+              log("Total text length:", len(text_all), "->", text_path)
 
-          # Limit images if max_images > 0
-          if max_images > 0:
-              img_files = img_files[:max_images]
+              # 2) Extract images
+              img_exts = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
+              img_files = [n for n in z.namelist() if n.lower().endswith(img_exts)]
+              log("Image files:", len(img_files))
 
-          image_results = []
-          for idx, img_name in enumerate(img_files):
-              try:
-                  img_bytes = z.read(img_name)
-                  safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", img_name.split("/")[-1])
-                  out_path = os.path.join(images_dir, f"{idx:04d}_{safe_name}")
-                  with open(out_path, "wb") as f:
-                      f.write(img_bytes)
+              if max_images > 0:
+                  img_files = img_files[:max_images]
 
-                  # Detect mime
-                  mime = "image/jpeg"
-                  if img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
-                      mime = "image/png"
-                  elif img_bytes[:6] in (b"GIF87a", b"GIF89a"):
-                      mime = "image/gif"
-                  elif img_bytes[:4] == b"RIFF":
-                      mime = "image/webp"
+              image_results = []
+              for idx, img_name in enumerate(img_files):
+                  try:
+                      img_bytes = z.read(img_name)
+                      safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", img_name.split("/")[-1])
+                      out_path = os.path.join(images_dir, f"{idx:04d}_{safe_name}")
+                      with open(out_path, "wb") as f:
+                          f.write(img_bytes)
 
-                  prompt = (
-                      "You are an expert soil micromorphologist. "
-                      "This is an image from the 'Visual Atlas for Soil Micromorphologists' (Verrecchia & Trombino, 2021). "
-                      "Describe in Persian: main topic, thin-section features (speckled, birefringence, b-fabric, "
-                      "groundmass, voids, pedofeatures, clay coatings, calcite, micrite, sparite, etc.), "
-                      "diagrams/labels, and key technical terms. Be concise and accurate."
-                  )
+                      mime = "image/jpeg"
+                      if img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+                          mime = "image/png"
+                      elif img_bytes[:6] in (b"GIF87a", b"GIF89a"):
+                          mime = "image/gif"
+                      elif img_bytes[:4] == b"RIFF":
+                          mime = "image/webp"
 
-                  desc = ""
-                  for attempt in range(3):
-                      ki = configure_key()
-                      try:
-                          model = genai.GenerativeModel(model_name)
-                          resp = model.generate_content([
-                              prompt,
-                              {"mime_type": mime, "data": img_bytes}
-                          ])
-                          desc = resp.text
-                          print(f"  img {idx+1}/{len(img_files)} OK with key #{ki+1}")
-                          break
-                      except Exception as e:
-                          msg = str(e)
-                          print(f"  img {idx+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
-                          key_index += 1
-                          if "429" in msg or "quota" in msg.lower():
-                              time.sleep(10)
-                          else:
-                              time.sleep(3)
-                  image_results.append({
-                      "index": idx,
-                      "file": f"{idx:04d}_{safe_name}",
-                      "original_path": img_name,
-                      "description": desc[:4000]
-                  })
-                  key_index += 1
-                  time.sleep(2)
-              except Exception as e:
-                  print("Image error:", img_name, str(e)[:100])
+                      prompt = (
+                          "You are an expert soil micromorphologist. "
+                          "This is an image from the 'Visual Atlas for Soil Micromorphologists' (Verrecchia & Trombino, 2021). "
+                          "Describe in Persian: main topic, thin-section features (speckled, birefringence, b-fabric, "
+                          "groundmass, voids, pedofeatures, clay coatings, calcite, micrite, sparite, etc.), "
+                          "diagrams/labels, and key technical terms. Be concise and accurate."
+                      )
 
-          with open(os.path.join(out_dir, "book-images.json"), "w", encoding="utf-8") as f:
-              json.dump({
+                      desc = ""
+                      for attempt in range(3):
+                          ki = configure_key()
+                          try:
+                              model = genai.GenerativeModel(model_name)
+                              resp = model.generate_content([
+                                  prompt,
+                                  {"mime_type": mime, "data": img_bytes}
+                              ])
+                              desc = resp.text
+                              log(f"  img {idx+1}/{len(img_files)} OK with key #{ki+1}")
+                              break
+                          except Exception as e:
+                              msg = str(e)
+                              log(f"  img {idx+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                              key_index += 1
+                              if "429" in msg or "quota" in msg.lower():
+                                  time.sleep(10)
+                              else:
+                                  time.sleep(3)
+                      image_results.append({
+                          "index": idx,
+                          "file": f"{idx:04d}_{safe_name}",
+                          "original_path": img_name,
+                          "description": desc[:4000]
+                      })
+                      key_index += 1
+                      time.sleep(2)
+                  except Exception as e:
+                      log("Image error:", img_name, str(e)[:100])
+                      traceback.print_exc()
+                      image_results.append({
+                          "index": idx,
+                          "file": "",
+                          "original_path": img_name,
+                          "description": "",
+                          "error": str(e)[:500]
+                      })
+
+              # write JSON explicitly with utf-8 and ensure_ascii=False
+              json_path = os.path.join(out_dir, "book-images.json")
+              payload = {
                   "epub": "A Visual Atlas for Soil Micromorphologists",
                   "text_length": len(text_all),
                   "image_count": len(image_files),
+                  "success_count": sum(1 for r in image_results if r.get("description")),
                   "images": image_results
-              }, f, ensure_ascii=False, indent=2)
-          print("Saved analysis:", len(image_results), "images")
+              }
+              with open(json_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+              log("Saved analysis:", len(image_results), "images ->", json_path)
+              log("DONE_V2_OK")
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
           PY
 
       - name: Upload results to Drive
+        if: always()
         env:
           OUT_FOLDER: ${{ github.event.inputs.output_folder }}
         run: |
-          rclone copy work/epub_out "gdrive1:${OUT_FOLDER}/" --progress
+          rclone copy work/epub_out "gdrive1:${OUT_FOLDER}/" --progress || true
           echo "=== Uploaded ==="
-          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20
+          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20 || true
