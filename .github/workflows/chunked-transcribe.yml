@@ -1,0 +1,124 @@
+name: Chunked Transcribe
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_folder:
+        description: "پوشه حاوی فایل‌های صوتی در Drive"
+        required: true
+        default: "openwebui/results/پروفسور خرمالی/مبکرومورفولوژی/ویس"
+      output_folder:
+        description: "پوشه خروجی متن‌ها در Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/transcripts"
+      chunk_minutes:
+        description: "طول هر قطعه (دقیقه)"
+        required: false
+        default: "10"
+      whisper_model:
+        description: "مدل Whisper (tiny, base, small)"
+        required: false
+        default: "small"
+      total_accounts:
+        description: "تعداد کل اکانت‌ها"
+        required: false
+        default: "8"
+      account_index:
+        description: "شماره این اکانت (0-7)"
+        required: false
+        default: "0"
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install openai-whisper
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: List and download files for this account
+        env:
+          DRIVE_FOLDER: ${{ github.event.inputs.drive_folder }}
+          TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
+          ACCOUNT_INDEX: ${{ github.event.inputs.account_index }}
+        run: |
+          mkdir -p work/audio work/text work/parts
+          rclone lsf "gdrive1:${DRIVE_FOLDER}" --files-only | grep -E '\.(mp3|m4a|wav|mp4)$' | sort > work/all_files.txt
+          cat work/all_files.txt
+          python3 - << 'PY'
+          import os
+          all_files = [l.strip() for l in open("work/all_files.txt") if l.strip()]
+          idx = int(os.environ["ACCOUNT_INDEX"])
+          total = int(os.environ["TOTAL_ACCOUNTS"])
+          my_files = [f for i, f in enumerate(all_files) if i % total == idx]
+          with open("work/my_files.txt", "w") as f:
+              f.write("\n".join(my_files))
+          print(f"Account {idx}/{total}: {len(my_files)} files")
+          for f in my_files:
+              print(" -", f)
+          PY
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            echo "Downloading: $f"
+            rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
+          done < work/my_files.txt
+
+      - name: Split and transcribe in chunks
+        env:
+          CHUNK_MINUTES: ${{ github.event.inputs.chunk_minutes }}
+          WHISPER_MODEL: ${{ github.event.inputs.whisper_model }}
+        run: |
+          cd work/audio
+          for f in *; do
+            echo "=== Processing: $f ==="
+            base="${f%.*}"
+            mkdir -p "../parts/${base}"
+            ffmpeg -i "$f" -f segment -segment_time $((CHUNK_MINUTES * 60)) -c copy "../parts/${base}/part_%03d.mp3" 2>&1 | tail -3 || true
+            echo "Parts:"; ls -la "../parts/${base}/"
+            > "../text/${base}.txt"
+            for p in ../parts/${base}/*.mp3; do
+              echo "  Transcribing: $p"
+              whisper "$p" --model "$WHISPER_MODEL" --output_dir ../text --output_format txt --verbose False 2>&1 | tail -3
+              pbase=$(basename "$p" .mp3)
+              if [ -f "../text/${pbase}.txt" ]; then
+                cat "../text/${pbase}.txt" >> "../text/${base}.txt"
+                echo "" >> "../text/${base}.txt"
+              fi
+            done
+            echo "=== Done: $f ==="
+          done
+          ls -la ../text/
+
+      - name: Upload transcripts to Drive
+        env:
+          OUTPUT_FOLDER: ${{ github.event.inputs.output_folder }}
+        run: |
+          rclone copy work/text "gdrive1:${OUTPUT_FOLDER}/" --progress
+          rclone ls "gdrive1:${OUTPUT_FOLDER}/" | tail -20
