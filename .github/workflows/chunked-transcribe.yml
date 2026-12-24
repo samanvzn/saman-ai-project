@@ -63,15 +63,14 @@ jobs:
           DEC
           rclone listremotes
 
-      - name: List and download files for this account
+      - name: List and filter files for this account
         env:
           DRIVE_FOLDER: ${{ github.event.inputs.drive_folder }}
           TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
           ACCOUNT_INDEX: ${{ github.event.inputs.account_index }}
         run: |
-          mkdir -p work/audio work/text work/parts
+          mkdir -p work/audio work/parts work/text
           rclone lsf "gdrive1:${DRIVE_FOLDER}" --files-only | grep -E '\.(mp3|m4a|wav|mp4)$' | sort > work/all_files.txt
-          cat work/all_files.txt
           python3 - << 'PY'
           import os
           all_files = [l.strip() for l in open("work/all_files.txt") if l.strip()]
@@ -90,35 +89,54 @@ jobs:
             rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
           done < work/my_files.txt
 
-      - name: Split and transcribe in chunks
+      - name: Split and transcribe in chunks (per file folder)
         env:
           CHUNK_MINUTES: ${{ github.event.inputs.chunk_minutes }}
           WHISPER_MODEL: ${{ github.event.inputs.whisper_model }}
+          OUTPUT_FOLDER: ${{ github.event.inputs.output_folder }}
         run: |
           cd work/audio
           for f in *; do
-            echo "=== Processing: $f ==="
+            [ -f "$f" ] || continue
             base="${f%.*}"
+            echo "=== Processing: $f ==="
+            outdir="../text/${base}"
+            mkdir -p "$outdir"
             mkdir -p "../parts/${base}"
             ffmpeg -i "$f" -f segment -segment_time $((CHUNK_MINUTES * 60)) -c copy "../parts/${base}/part_%03d.mp3" 2>&1 | tail -3 || true
-            echo "Parts:"; ls -la "../parts/${base}/"
-            > "../text/${base}.txt"
+            echo "Parts in ../parts/${base}:"
+            ls -la "../parts/${base}/"
+            # transcribe each part into its own output file
             for p in ../parts/${base}/*.mp3; do
               echo "  Transcribing: $p"
-              whisper "$p" --model "$WHISPER_MODEL" --output_dir ../text --output_format txt --verbose False 2>&1 | tail -3
               pbase=$(basename "$p" .mp3)
-              if [ -f "../text/${pbase}.txt" ]; then
-                cat "../text/${pbase}.txt" >> "../text/${base}.txt"
-                echo "" >> "../text/${base}.txt"
+              whisper "$p" --model "$WHISPER_MODEL" --output_dir "$outdir" --output_format txt --verbose False 2>&1 | tail -3
+              # Rename output if whisper used original basename
+              if [ -f "${outdir}/${pbase}.txt" ]; then
+                # already correct name
+                :
               fi
+            done
+            # Merge parts in order
+            > "${outdir}/${base}.txt"
+            for part in $(ls "${outdir}"/part_*.txt 2>/dev/null | sort); do
+              echo "=== Part: $part ===" >> "${outdir}/${base}.txt"
+              cat "$part" >> "${outdir}/${base}.txt"
+              echo "" >> "${outdir}/${base}.txt"
             done
             echo "=== Done: $f ==="
           done
           ls -la ../text/
 
-      - name: Upload transcripts to Drive
+      - name: Upload transcripts to Drive (per file folder)
         env:
           OUTPUT_FOLDER: ${{ github.event.inputs.output_folder }}
         run: |
-          rclone copy work/text "gdrive1:${OUTPUT_FOLDER}/" --progress
+          for d in work/text/*/; do
+            [ -d "$d" ] || continue
+            base=$(basename "$d")
+            echo "Uploading folder: $base"
+            rclone copy "$d" "gdrive1:${OUTPUT_FOLDER}/${base}/" --progress
+          done
+          echo "=== Uploaded ==="
           rclone ls "gdrive1:${OUTPUT_FOLDER}/" | tail -20
