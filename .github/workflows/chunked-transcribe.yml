@@ -69,6 +69,7 @@ jobs:
           TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
           ACCOUNT_INDEX: ${{ github.event.inputs.account_index }}
         run: |
+          set -x
           mkdir -p work/audio work/parts work/text
           rclone lsf "gdrive1:${DRIVE_FOLDER}" --files-only | grep -E '\.(mp3|m4a|wav|mp4)$' | sort > work/all_files.txt
           python3 - << 'PY'
@@ -78,16 +79,21 @@ jobs:
           total = int(os.environ["TOTAL_ACCOUNTS"])
           my_files = [f for i, f in enumerate(all_files) if i % total == idx]
           with open("work/my_files.txt", "w") as f:
-              f.write("\n".join(my_files))
+              f.write("\n".join(my_files) + ("\n" if my_files else ""))
           print(f"Account {idx}/{total}: {len(my_files)} files")
           for f in my_files:
               print(" -", f)
           PY
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
+          echo "=== my_files.txt ==="
+          cat work/my_files.txt
+          echo "=== downloading ==="
+          for f in $(cat work/my_files.txt); do
             echo "Downloading: $f"
             rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
-          done < work/my_files.txt
+          done
+          echo "=== audio dir ==="
+          ls -la work/audio/
+          set +x
 
       - name: Split and transcribe in chunks (safe names, quoted paths)
         env:
