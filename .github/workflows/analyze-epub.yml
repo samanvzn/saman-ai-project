@@ -1,0 +1,203 @@
+name: Analyze EPUB
+"on":
+  workflow_dispatch:
+    inputs:
+      drive_path:
+        description: "مسیر EPUB در Drive"
+        required: true
+        default: "openwebui/results/پروفسور خرمالی/A visual atlas for soil micromorphologists{Luca Trombino_ Eric P. Verrecchia}(2021){96473770} libgen.li.epub"
+      output_folder:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/epub-analysis"
+      gemini_model:
+        description: "مدل Gemini Vision"
+        required: false
+        default: "gemini-3.8-flash"
+      max_images:
+        description: "حداکثر تصویر برای تحلیل (0 = همه)"
+        required: false
+        default: "0"
+jobs:
+  analyze-epub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install ebooklib beautifulsoup4 google-generativeai pillow
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Download EPUB from Drive
+        env:
+          DRIVE_PATH: ${{ github.event.inputs.drive_path }}
+        run: |
+          mkdir -p work
+          echo "Downloading: $DRIVE_PATH"
+          rclone copyto "gdrive1:${DRIVE_PATH}" "work/book.epub" --progress
+          ls -la work/
+          file work/book.epub || true
+
+      - name: Extract text and images, analyze with Gemini
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: ${{ github.event.inputs.gemini_model }}
+          MAX_IMAGES: ${{ github.event.inputs.max_images }}
+        run: |
+          python3 - << 'PY'
+          import os, json, zipfile, io, time, re
+          from bs4 import BeautifulSoup
+          import google.generativeai as genai
+
+          raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+          keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+          if not keys:
+              single = os.environ.get("GEMINI_API_KEY", "").strip()
+              if single:
+                  keys = [single]
+          print("Total Gemini keys:", len(keys))
+          if not keys:
+              raise RuntimeError("No Gemini API key found")
+
+          key_index = 0
+          def configure_key():
+              global key_index
+              genai.configure(api_key=keys[key_index % len(keys)])
+              return key_index % len(keys)
+
+          model_name = os.environ["GEMINI_MODEL"]
+          max_images = int(os.environ["MAX_IMAGES"]) if os.environ["MAX_IMAGES"] else 0
+
+          out_dir = "work/epub_out"
+          images_dir = os.path.join(out_dir, "images")
+          os.makedirs(images_dir, exist_ok=True)
+
+          epub_path = "work/book.epub"
+          z = zipfile.ZipFile(epub_path)
+
+          # 1) Extract text from HTML/XHTML files
+          html_files = [n for n in z.namelist() if n.lower().endswith((".html", ".xhtml", ".htm"))]
+          print("HTML files:", len(html_files))
+          full_text = []
+          for hf in html_files:
+              try:
+                  raw = z.read(hf).decode("utf-8", errors="ignore")
+                  soup = BeautifulSoup(raw, "html.parser")
+                  txt = soup.get_text(" ", strip=True)
+                  if txt:
+                      full_text.append(f"\n\n===== {hf} =====\n" + txt)
+              except Exception as e:
+                  print("HTML error:", hf, str(e)[:100])
+          text_all = "\n".join(full_text)
+          with open(os.path.join(out_dir, "book-text.txt"), "w", encoding="utf-8") as f:
+              f.write(text_all)
+          print("Total text length:", len(text_all))
+
+          # 2) Extract images
+          img_exts = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
+          img_files = [n for n in z.namelist() if n.lower().endswith(img_exts)]
+          print("Image files:", len(img_files))
+
+          # Limit images if max_images > 0
+          if max_images > 0:
+              img_files = img_files[:max_images]
+
+          image_results = []
+          for idx, img_name in enumerate(img_files):
+              try:
+                  img_bytes = z.read(img_name)
+                  safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", img_name.split("/")[-1])
+                  out_path = os.path.join(images_dir, f"{idx:04d}_{safe_name}")
+                  with open(out_path, "wb") as f:
+                      f.write(img_bytes)
+
+                  # Detect mime
+                  mime = "image/jpeg"
+                  if img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+                      mime = "image/png"
+                  elif img_bytes[:6] in (b"GIF87a", b"GIF89a"):
+                      mime = "image/gif"
+                  elif img_bytes[:4] == b"RIFF":
+                      mime = "image/webp"
+
+                  prompt = (
+                      "You are an expert soil micromorphologist. "
+                      "This is an image from the 'Visual Atlas for Soil Micromorphologists' (Verrecchia & Trombino, 2021). "
+                      "Describe in Persian: main topic, thin-section features (speckled, birefringence, b-fabric, "
+                      "groundmass, voids, pedofeatures, clay coatings, calcite, micrite, sparite, etc.), "
+                      "diagrams/labels, and key technical terms. Be concise and accurate."
+                  )
+
+                  desc = ""
+                  for attempt in range(3):
+                      ki = configure_key()
+                      try:
+                          model = genai.GenerativeModel(model_name)
+                          resp = model.generate_content([
+                              prompt,
+                              {"mime_type": mime, "data": img_bytes}
+                          ])
+                          desc = resp.text
+                          print(f"  img {idx+1}/{len(img_files)} OK with key #{ki+1}")
+                          break
+                      except Exception as e:
+                          msg = str(e)
+                          print(f"  img {idx+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                          key_index += 1
+                          if "429" in msg or "quota" in msg.lower():
+                              time.sleep(10)
+                          else:
+                              time.sleep(3)
+                  image_results.append({
+                      "index": idx,
+                      "file": f"{idx:04d}_{safe_name}",
+                      "original_path": img_name,
+                      "description": desc[:4000]
+                  })
+                  key_index += 1
+                  time.sleep(2)
+              except Exception as e:
+                  print("Image error:", img_name, str(e)[:100])
+
+          with open(os.path.join(out_dir, "book-images.json"), "w", encoding="utf-8") as f:
+              json.dump({
+                  "epub": "A Visual Atlas for Soil Micromorphologists",
+                  "text_length": len(text_all),
+                  "image_count": len(image_files),
+                  "images": image_results
+              }, f, ensure_ascii=False, indent=2)
+          print("Saved analysis:", len(image_results), "images")
+          PY
+
+      - name: Upload results to Drive
+        env:
+          OUT_FOLDER: ${{ github.event.inputs.output_folder }}
+        run: |
+          rclone copy work/epub_out "gdrive1:${OUT_FOLDER}/" --progress
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20
