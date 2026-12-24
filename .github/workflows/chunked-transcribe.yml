@@ -87,10 +87,11 @@ jobs:
           echo "=== my_files.txt ==="
           cat work/my_files.txt
           echo "=== downloading ==="
-          for f in $(cat work/my_files.txt); do
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
             echo "Downloading: $f"
             rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/audio/${f}" --progress
-          done
+          done < work/my_files.txt
           echo "=== audio dir ==="
           ls -la work/audio/
           set +x
