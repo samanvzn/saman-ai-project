@@ -100,21 +100,36 @@ jobs:
           done < work/my_pdfs.txt
           ls -la work/pdf/
 
-      - name: Render pages and analyze with Gemini
+      - name: Render pages and analyze with Gemini (key rotation)
         env:
-          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_MODEL: ${{ github.event.inputs.gemini_model }}
           MAX_PAGES: ${{ github.event.inputs.max_pages_per_pdf }}
           DPI: ${{ github.event.inputs.dpi }}
         run: |
           python3 - << 'PY'
           import os, json, io, time, glob
-          import fitz  # PyMuPDF
+          import fitz
           import google.generativeai as genai
           from pypdf import PdfReader
 
-          genai.configure(api_key=os.environ["GEMINI_KEY"])
-          model = genai.GenerativeModel(os.environ["GEMINI_MODEL"])
+          raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+          keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+          if not keys:
+              single = os.environ.get("GEMINI_API_KEY", "").strip()
+              if single:
+                  keys = [single]
+          print("Total Gemini keys:", len(keys))
+          if not keys:
+              raise RuntimeError("No Gemini API key found (GEMINI_API_KEYS is empty)")
+
+          key_index = 0
+          def configure_key():
+              global key_index
+              genai.configure(api_key=keys[key_index % len(keys)])
+              return key_index % len(keys)
+
+          model_name = os.environ["GEMINI_MODEL"]
           max_pages = int(os.environ["MAX_PAGES"]) if os.environ["MAX_PAGES"] else 0
           dpi = int(os.environ["DPI"])
 
@@ -129,7 +144,6 @@ jobs:
               pages_dir = os.path.join(out_dir, "pages")
               os.makedirs(pages_dir, exist_ok=True)
 
-              # Extract text (whole PDF)
               text = ""
               try:
                   reader = PdfReader(pdf_path)
@@ -156,39 +170,41 @@ jobs:
                       img_bytes = im.read()
 
                   prompt = (
-                      "You are an expert soil micromorphologist and teacher. "
+                      "You are an expert soil micromorphologist. "
                       "This is a page/slide from a micromorphology lecture. "
-                      "Describe precisely in Persian: "
-                      "1) main topic of the page, "
-                      "2) any thin-section features visible (speckled, birefringence, b-fabric, groundmass, voids, pedofeatures, clay coatings, calcite, micrite, sparite, etc.), "
-                      "3) any diagrams/axes/labels, "
-                      "4) key technical terms. "
-                      "If the page is just text, summarize it technically. "
-                      "Be concise but accurate."
+                      "Describe in Persian: main topic, any thin-section features "
+                      "(speckled, birefringence, b-fabric, groundmass, voids, pedofeatures, "
+                      "clay coatings, calcite, micrite, sparite, etc.), diagrams/labels, "
+                      "and key technical terms. Be concise and accurate."
                   )
 
                   desc = ""
                   for attempt in range(3):
+                      ki = configure_key()
                       try:
+                          model = genai.GenerativeModel(model_name)
                           resp = model.generate_content([
                               prompt,
                               {"mime_type": "image/png", "data": img_bytes}
                           ])
                           desc = resp.text
+                          print(f"  page {page_idx+1} OK with key #{ki+1}")
                           break
                       except Exception as e:
                           msg = str(e)
-                          print(f"  page {page_idx+1} attempt {attempt+1} error:", msg[:200])
+                          print(f"  page {page_idx+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                          key_index += 1
                           if "429" in msg or "quota" in msg.lower():
-                              time.sleep(15)
+                              time.sleep(10)
                           else:
-                              time.sleep(5)
+                              time.sleep(3)
                   page_results.append({
                       "page": page_idx + 1,
                       "image": f"page_{page_idx+1:03d}.png",
                       "description": desc[:4000]
                   })
-                  time.sleep(3)  # rate-limit friendly
+                  key_index += 1
+                  time.sleep(2)
 
               with open(os.path.join(out_dir, f"{name}-pages.json"), "w", encoding="utf-8") as f:
                   json.dump({
