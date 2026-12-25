@@ -1,0 +1,116 @@
+name: Merge Khormali OpenAlex
+"on":
+  workflow_dispatch:
+    inputs:
+      source_dir:
+        description: "پوشه فایل‌های part در Drive"
+        required: false
+        default: "openwebui/results/khormali-openalex"
+      output_dir:
+        description: "پوشه خروجی ادغام"
+        required: false
+        default: "openwebui/results/khormali-openalex"
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Download parts from Drive
+        env:
+          SRC: ${{ github.event.inputs.source_dir }}
+        run: |
+          mkdir -p work/parts
+          rclone copy "gdrive1:${SRC}/" work/parts/ --include "khormali-articles-part*.json" --progress
+          ls -la work/parts/
+
+      - name: Merge parts
+        run: |
+          python3 - << 'PY'
+          import os, json, glob, sys, traceback
+
+          def log(*a):
+              print(*a, flush=True)
+
+          try:
+              files = sorted(glob.glob("work/parts/khormali-articles-part*.json"))
+              log("parts found:", len(files))
+              if not files:
+                  raise RuntimeError("No part files found")
+
+              all_works = []
+              seen = set()
+              for fp in files:
+                  with open(fp, "r", encoding="utf-8") as f:
+                      d = json.load(f)
+                  for w in d.get("works", []):
+                      key = w.get("id") or w.get("doi") or w.get("title")
+                      if key in seen:
+                          continue
+                      seen.add(key)
+                      all_works.append(w)
+                  log(os.path.basename(fp), "->", len(d.get("works", [])), "works")
+
+              all_works.sort(key=lambda x: (x.get("cited_by_count") or 0), reverse=True)
+
+              out = {
+                  "author_id": "A5066088108",
+                  "author_name": "Farhad Khormali",
+                  "source": "OpenAlex",
+                  "total_works": len(all_works),
+                  "works": all_works
+              }
+              os.makedirs("work/merged", exist_ok=True)
+              with open("work/merged/khormali-articles.json", "w", encoding="utf-8") as f:
+                  json.dump(out, f, ensure_ascii=False, indent=2)
+
+              # summary
+              lines = []
+              lines.append("Farhad Khormali — OpenAlex merged articles")
+              lines.append("Total works: " + str(len(all_works)))
+              lines.append("=" * 60)
+              for i, w in enumerate(all_works[:50], 1):
+                  lines.append(f"[{i}] {w.get('year')} | {w.get('title')}")
+                  lines.append(f"    cited: {w.get('cited_by_count')} | doi: {w.get('doi')}")
+              with open("work/merged/khormali-articles-summary.txt", "w", encoding="utf-8") as f:
+                  f.write("\n".join(lines))
+              log("MERGED_OK total:", len(all_works))
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
+          PY
+
+      - name: Upload merged to Drive
+        if: always()
+        env:
+          OUT: ${{ github.event.inputs.output_dir }}
+        run: |
+          rclone copy work/merged "gdrive1:${OUT}/" --progress || true
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT}/" | tail -20 || true
