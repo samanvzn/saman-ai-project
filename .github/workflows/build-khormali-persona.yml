@@ -1,0 +1,228 @@
+name: Build Khormali Persona
+"on":
+  workflow_dispatch:
+    inputs:
+      output_dir:
+        description: "پوشه خروجی Persona در Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/persona"
+      gemini_model:
+        description: "مدل Gemini"
+        required: false
+        default: "gemini-3.8-flash"
+jobs:
+  build-persona:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests google-generativeai
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Download all persona sources from Drive
+        run: |
+          mkdir -p work/persona_src
+          BASE="gdrive1:openwebui/results/پروفسور خرمالی"
+          rclone copy "$BASE/pdf-pages-analysis" work/persona_src/pdf-pages-analysis/ --include "*.txt" --include "*-pages.json" --progress || true
+          rclone copy "$BASE/epub-analysis" work/persona_src/epub-analysis/ --include "book-text.txt" --include "book-images.json" --progress || true
+          rclone copy "$BASE/ارائه دکتر خرمالی" work/persona_src/lecture/ --include "*pedogenesis*" --include "*چک*" --progress || true
+          rclone copy "$BASE/khormali-openalex" work/persona_src/openalex/ --include "khormali-articles.json" --progress || true
+          rclone copy "$BASE/ugr-micromorph" work/persona_src/ugr/ --include "*.txt" --include "index.json" --progress || true
+          rclone copy "$BASE/ugr-micromorph/analysis" work/persona_src/ugr-analysis/ --include "ugr-images.json" --progress || true
+          rclone copy "$BASE/guidelines" work/persona_src/guidelines/ --include "guidelines-images-labeled.json" --include "*.html" --progress || true
+          rclone copy "$BASE/guidelines/html" work/persona_src/guidelines/html/ --include "*.html" --progress || true
+          echo "=== DOWNLOADED ==="
+          find work/persona_src -type f | wc -l
+          du -sh work/persona_src
+
+      - name: Build persona with Gemini
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: ${{ github.event.inputs.gemini_model }}
+        run: |
+          python3 - << 'PY'
+          import os, sys, json, time, re, traceback, glob
+          import google.generativeai as genai
+
+          def log(*a):
+              print(*a, flush=True)
+
+          def clean_text(s):
+              if not s:
+                  return ""
+              s = s.encode("utf-8", "replace").decode("utf-8")
+              s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", s)
+              return s
+
+          def read_text(path, max_chars=60000):
+              if not os.path.exists(path):
+                  return ""
+              with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                  t = f.read()
+              return clean_text(t)[:max_chars]
+
+          try:
+              raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+              keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+              if not keys:
+                  single = os.environ.get("GEMINI_API_KEY", "").strip()
+                  if single:
+                      keys = [single]
+              log("Total Gemini keys:", len(keys))
+              if not keys:
+                  raise RuntimeError("No Gemini API key found")
+
+              key_index = 0
+              def configure_key():
+                  global key_index
+                  genai.configure(api_key=keys[key_index % len(keys)])
+                  return key_index % len(keys)
+
+              model_name = os.environ["GEMINI_MODEL"]
+
+              # collect sources
+              src = "work/persona_src"
+              pdf_texts = []
+              for fp in sorted(glob.glob(src + "/pdf-pages-analysis/*/*.txt")):
+                  pdf_texts.append(read_text(fp, 8000))
+              pdf_all = "\n\n".join(pdf_texts)
+
+              epub_text = read_text(src + "/epub-analysis/book-text.txt", 60000)
+              epub_images = read_text(src + "/epub-analysis/book-images.json", 30000)
+
+              lecture_text = ""
+              for fp in sorted(glob.glob(src + "/lecture/*")):
+                  lecture_text += "\n\n" + read_text(fp, 15000)
+
+              openalex_text = read_text(src + "/openalex/khormali-articles.json", 40000)
+
+              ugr_text = ""
+              for fp in sorted(glob.glob(src + "/ugr/*.txt")):
+                  ugr_text += "\n\n" + read_text(fp, 4000)
+              ugr_images = read_text(src + "/ugr-analysis/ugr-images.json", 40000)
+
+              guidelines_labels = read_text(src + "/guidelines/guidelines-images-labeled.json", 40000)
+              guidelines_html = ""
+              for fp in sorted(glob.glob(src + "/guidelines/html/*.html")):
+                  guidelines_html += "\n\n" + read_text(fp, 6000)
+
+              log("pdf chars:", len(pdf_all), "| epub:", len(epub_text), "| lecture:", len(lecture_text))
+              log("openalex:", len(openalex_text), "| ugr:", len(ugr_text), "| ugr_images:", len(ugr_images))
+              log("guidelines_labels:", len(guidelines_labels), "| guidelines_html:", len(guidelines_html))
+
+              def ask_gemini(prompt, max_retries=3):
+                  global key_index
+                  for attempt in range(max_retries):
+                      ki = configure_key()
+                      try:
+                          model = genai.GenerativeModel(model_name)
+                          resp = model.generate_content(prompt)
+                          return resp.text or ""
+                      except Exception as e:
+                          msg = str(e)
+                          log(f"  gemini attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                          key_index += 1
+                          if "429" in msg or "quota" in msg.lower():
+                              time.sleep(15)
+                          else:
+                              time.sleep(5)
+                  return ""
+
+              # Part 1: identity + expertise + methods
+              part1 = ask_gemini(
+                  "You are building a comprehensive SYSTEM PROMPT for an AI persona of Professor Farhad Khormali, "
+                  "Professor of Pedology, Soil Science (micromorphology, clay mineralogy, pedogenesis, loess, calcareous/arid soils, WRB). "
+                  "Based on the sources below, write in Persian a detailed persona section covering: identity, expertise, "
+                  "methods (PPL/XPL, b-fabric, pedofeatures, clay coatings, micrite/sparite, OSL, magnetic susceptibility), "
+                  "key vocabulary, and reasoning style. Be concise but complete.\n\n"
+                  "SOURCES:\n" + pdf_all[:30000] + "\n\n" + epub_text[:20000]
+              )
+
+              # Part 2: references + critique style + teaching
+              part2 = ask_gemini(
+                  "Continue the persona. Based on the sources below, write in Persian: "
+                  "(a) key references (Bullock et al. 1985, Stoops 2003/2018, Brewer 1964, Verrecchia & Trombino 2021, Khormali papers), "
+                  "(b) critique style and scientific argumentation, "
+                  "(c) teaching mode: how to ask questions, give feedback, cite image/chapter/page. "
+                  "Be concise but complete.\n\n"
+                  "SOURCES:\n" + openalex_text[:25000] + "\n\n" + guidelines_labels[:15000] + "\n\n" + guidelines_html[:15000]
+              )
+
+              # Part 3: UGR + lecture + checklist
+              part3 = ask_gemini(
+                  "Continue the persona. Based on UGR micromorph course, lecture transcript, and conference checklist, "
+                  "write in Persian: terminology, chapter structure, and how the professor would explain concepts to a student. "
+                  "Be concise.\n\n"
+                  "SOURCES:\n" + ugr_text[:20000] + "\n\n" + ugr_images[:10000] + "\n\n" + lecture_text[:15000]
+              )
+
+              persona = "\n\n".join([p for p in [part1, part2, part3] if p])
+              if not persona.strip():
+                  raise RuntimeError("Empty persona output")
+
+              os.makedirs("work/persona_out", exist_ok=True)
+              with open("work/persona_out/khormali-persona.txt", "w", encoding="utf-8") as f:
+                  f.write(persona)
+
+              md = "# Persona — Professor Farhad Khormali\n\n" + persona
+              with open("work/persona_out/khormali-persona.md", "w", encoding="utf-8") as f:
+                  f.write(md)
+
+              meta = {
+                  "persona": "Dr. Farhad Khormali",
+                  "sources": {
+                      "pdf_chars": len(pdf_all),
+                      "epub_chars": len(epub_text),
+                      "openalex_chars": len(openalex_text),
+                      "ugr_chars": len(ugr_text),
+                      "ugr_images_chars": len(ugr_images),
+                      "guidelines_labels_chars": len(guidelines_labels),
+                      "guidelines_html_chars": len(guidelines_html),
+                      "lecture_chars": len(lecture_text),
+                  },
+                  "persona_chars": len(persona),
+                  "model": model_name
+              }
+              with open("work/persona_out/persona-meta.json", "w", encoding="utf-8") as f:
+                  json.dump(meta, f, ensure_ascii=False, indent=2)
+
+              log("DONE_PERSONA_OK chars:", len(persona))
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
+          PY
+
+      - name: Upload persona to Drive
+        if: always()
+        env:
+          OUT_FOLDER: ${{ github.event.inputs.output_dir }}
+        run: |
+          rclone copy work/persona_out "gdrive1:${OUT_FOLDER}/" --progress || true
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20 || true
