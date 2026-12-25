@@ -86,9 +86,8 @@ jobs:
           import os
           lines = [l.strip() for l in open("work/pdfs_list.txt", encoding="utf-8") if l.strip()]
           names = [l.split(None, 1)[1] for l in lines if len(l.split(None, 1)) == 2]
-          idx = int(os.environ.get("ACCOUNT_INDEX", "0"))
-          total = int(os.environ.get("TOTAL_ACCOUNTS", "1"))
-          picked = [n for i, n in enumerate(names) if i % total == idx] if total > 1 else names
+          # همه اکانت‌ها همه PDFها را دانلود می‌کنند؛ تقسیم فقط روی صفحات است
+          picked = names
           with open("work/picked.txt", "w", encoding="utf-8") as f:
               f.write("\n".join(picked) + "\n")
           print("PDFS_TOTAL:", len(names), "| PICKED_FOR_ACCOUNT:", len(picked))
