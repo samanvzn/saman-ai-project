@@ -241,7 +241,7 @@ jobs:
                           })
                   doc.close()
 
-              part_path = os.path.join(out_dir, f"Stoops 2018 Interpretation-pages-part{acc_idx}.json")
+              part_path = os.path.join(out_dir, f"Stoops 2018 Interpretation-pages-part{acc_idx}-p{start_page}.json")
               payload = {
                   "pdf": "Stoops 2018 Interpretation",
                   "account_index": acc_idx,
