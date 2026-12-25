@@ -1,0 +1,165 @@
+name: Fetch UGR Images
+"on":
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Base URL"
+        required: false
+        default: "https://edafologia.ugr.es/micgraf/"
+      output_dir:
+        description: "Output folder in Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/ugr-micromorph"
+      include_test:
+        description: "Include test pages (1=yes, 0=no)"
+        required: false
+        default: "0"
+jobs:
+  fetch-ugr-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Fetch images
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          INCLUDE_TEST: ${{ github.event.inputs.include_test }}
+        run: |
+          python3 - << 'PY'
+          import os, json, re, time, traceback
+          import requests
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin
+
+          def log(*a):
+              print(*a, flush=True)
+
+          try:
+              base = os.environ["BASE_URL"].rstrip("/") + "/"
+              include_test = os.environ.get("INCLUDE_TEST", "0") == "1"
+
+              # pages to scan for images (chapters + keys + optionally test)
+              pages = [
+                  "indexw.htm", "queesw.htm", "bindicew.htm", "masabasw.htm", "edaforrw.htm", "keyporos.htm",
+                  "muestrew.htm", "preparaw.htm", "aranazow.htm", "desgastw.htm", "burbujaw.htm", "plastanw.htm",
+                  "esmeriw.htm", "suciedw.htm", "de2a3dw.htm",
+                  "bcuarzow.htm", "bfeldesw.htm", "bmicasw.htm", "bcarbonw.htm", "byesow.htm", "bfew.htm",
+                  "rocasw.htm", "binoorgw.htm", "binoor2w.htm", "bartfacw.htm", "bfinosw.htm", "borg1w.htm",
+                  "braicesw.htm", "btejidow.htm", "borgfinw.htm",
+                  "hue1empw.htm", "hue2vesw.htm", "hue3camw.htm", "hue4plaw.htm", "agregadw.htm", "agrega2w.htm",
+                  "microesw.htm", "micresw.htm", "micres3w.htm", "distcfw.htm", "distmonw.htm", "distgefw.htm",
+                  "distrenw.htm", "distrchw.htm", "distrpow.htm", "conbirw.htm",
+                  "keymicro.htm", "keydiscf.htm", "keybirr.htm", "keymator.htm", "keyedafg.htm", "keyedafm.htm",
+                  "keyreves.htm", "keyrelle.htm", "keynodul.htm", "keyinter.htm",
+              ]
+              if include_test:
+                  pages += [
+                      "testindw.htm", "deformaw.htm",
+                      "testhuec/testmine/pgmine1w.htm", "testhuec/testmine/pgmine2w.htm", "testhuec/testmine/pgmine3w.htm",
+                      "testhuec/testmine/pgmine4w.htm", "testhuec/testmine/pgmine5w.htm", "testhuec/testmine/pgmine6w.htm",
+                      "testhuec/testmine/pgmine7w.htm", "testhuec/pghuec1w.htm", "testhuec/pghuec2w.htm",
+                      "testccf/pgbcf1w.htm", "testccf/pgbcf2w.htm", "testccf/pgbcf3w.htm", "testccf/pgbcf4w.htm",
+                      "testestr/pgestr1w.htm", "testestr/pgestr2w.htm", "testestr/pgestr3w.htm", "testestr/pgestr4w.htm",
+                      "testestr/pgestr5w.htm", "testestr/pgestr6w.htm", "testcobi/pagbacb1w.htm",
+                      "testedar/pgedrr1w.htm", "testedar/pgedrr2w.htm", "testedar/pgedrr3w.htm",
+                  ]
+
+              out_dir = "work/ugr_images"
+              img_dir = os.path.join(out_dir, "images")
+              os.makedirs(img_dir, exist_ok=True)
+
+              index = []
+              headers = {"User-Agent": "Mozilla/5.0 (compatible; saman-ai-research/1.0)"}
+              seen_urls = set()
+              total_downloaded = 0
+
+              for i, p in enumerate(pages, 1):
+                  full = base + p
+                  try:
+                      r = requests.get(full, headers=headers, timeout=30)
+                      if r.status_code != 200:
+                          log(f"  [{i}/{len(pages)}] {p} HTTP {r.status_code}")
+                          continue
+                      r.encoding = r.apparent_encoding or "utf-8"
+                      soup = BeautifulSoup(r.text, "html.parser")
+                      imgs = soup.find_all("img")
+                      log(f"  [{i}/{len(pages)}] {p}: {len(imgs)} images")
+                      for j, img in enumerate(imgs):
+                          src = img.get("src")
+                          if not src:
+                              continue
+                          img_url = urljoin(full, src)
+                          if img_url in seen_urls:
+                              continue
+                          seen_urls.add(img_url)
+                          alt = img.get("alt", "") or ""
+                          try:
+                              ir = requests.get(img_url, headers={**headers, "Referer": full}, timeout=30)
+                              if ir.status_code != 200:
+                                  log(f"    img {j} HTTP {ir.status_code} {img_url}")
+                                  continue
+                              ext = os.path.splitext(img_url.split("?")[0])[1].lower()
+                              if ext not in (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"):
+                                  ext = ".jpg"
+                              safe_page = p.replace("/", "__").replace(".htm", "")
+                              fname = f"{safe_page}__img{j:02d}{ext}"
+                              fpath = os.path.join(img_dir, fname)
+                              with open(fpath, "wb") as f:
+                                  f.write(ir.content)
+                              index.append({
+                                  "page": p, "page_url": full, "img_url": img_url,
+                                  "file": f"images/{fname}", "alt": alt, "bytes": len(ir.content)
+                              })
+                              total_downloaded += 1
+                              time.sleep(0.2)
+                          except Exception as e:
+                              log(f"    img {j} ERR: {str(e)[:100]}")
+                  except Exception as e:
+                      log(f"  [{i}/{len(pages)}] ERR {p}: {str(e)[:120]}")
+
+              with open(os.path.join(out_dir, "images-index.json"), "w", encoding="utf-8") as f:
+                  json.dump({"base_url": base, "count": len(index), "images": index}, f, ensure_ascii=False, indent=2)
+              log("DONE_UGR_IMAGES total:", total_downloaded)
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              raise
+          PY
+
+      - name: Upload images to Drive
+        if: always()
+        env:
+          OUT_FOLDER: ${{ github.event.inputs.output_dir }}
+        run: |
+          rclone copy work/ugr_images "gdrive1:${OUT_FOLDER}/" --progress || true
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT_FOLDER}/images/" | tail -20 || true
+          rclone ls "gdrive1:${OUT_FOLDER}/" | grep "images-index" || true
