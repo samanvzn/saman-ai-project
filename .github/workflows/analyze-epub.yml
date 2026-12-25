@@ -77,6 +77,18 @@ jobs:
           def log(*a):
               print(*a, flush=True)
 
+          def clean_text(s):
+              if not s:
+                  return ""
+              s = s.encode("utf-8", "replace").decode("utf-8")
+              s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", s)
+              return s
+
+          out_dir = "work/epub_out"
+          images_dir = os.path.join(out_dir, "images")
+          text_ok = False
+          json_ok = False
+
           try:
               raw_keys = os.environ.get("GEMINI_API_KEYS", "")
               keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
@@ -97,14 +109,12 @@ jobs:
               model_name = os.environ["GEMINI_MODEL"]
               max_images = int(os.environ["MAX_IMAGES"]) if os.environ["MAX_IMAGES"] else 0
 
-              out_dir = "work/epub_out"
-              images_dir = os.path.join(out_dir, "images")
               os.makedirs(images_dir, exist_ok=True)
 
               epub_path = "work/book.epub"
               z = zipfile.ZipFile(epub_path)
 
-              # 1) Extract text from HTML/XHTML files
+              # 1) Extract text
               html_files = [n for n in z.namelist() if n.lower().endswith((".html", ".xhtml", ".htm"))]
               log("HTML files:", len(html_files))
               full_text = []
@@ -121,13 +131,13 @@ jobs:
               text_path = os.path.join(out_dir, "book-text.txt")
               with open(text_path, "w", encoding="utf-8") as f:
                   f.write(text_all)
+              text_ok = True
               log("Total text length:", len(text_all), "->", text_path)
 
-              # 2) Extract images
+              # 2) Images
               img_exts = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp")
               img_files = [n for n in z.namelist() if n.lower().endswith(img_exts)]
               log("Image files:", len(img_files))
-
               if max_images > 0:
                   img_files = img_files[:max_images]
 
@@ -165,7 +175,7 @@ jobs:
                                   prompt,
                                   {"mime_type": mime, "data": img_bytes}
                               ])
-                              desc = resp.text
+                              desc = resp.text or ""
                               log(f"  img {idx+1}/{len(img_files)} OK with key #{ki+1}")
                               break
                           except Exception as e:
@@ -176,11 +186,18 @@ jobs:
                                   time.sleep(10)
                               else:
                                   time.sleep(3)
+                      desc_clean = clean_text(desc)[:4000]
+                      # per-image fallback text file
+                      try:
+                          with open(os.path.join(images_dir, f"{idx:04d}_desc.txt"), "w", encoding="utf-8") as df:
+                              df.write(desc_clean)
+                      except Exception as de:
+                          log("desc file error:", idx, str(de)[:100])
                       image_results.append({
                           "index": idx,
                           "file": f"{idx:04d}_{safe_name}",
                           "original_path": img_name,
-                          "description": desc[:4000]
+                          "description": desc_clean
                       })
                       key_index += 1
                       time.sleep(2)
@@ -192,26 +209,47 @@ jobs:
                           "file": "",
                           "original_path": img_name,
                           "description": "",
-                          "error": str(e)[:500]
+                          "error": clean_text(str(e))[:500]
                       })
 
-              # write JSON explicitly with utf-8 and ensure_ascii=False
-              json_path = os.path.join(out_dir, "book-images.json")
+              # 3) Write JSON (robust)
               payload = {
                   "epub": "A Visual Atlas for Soil Micromorphologists",
                   "text_length": len(text_all),
-                  "image_count": len(image_files),
+                  "image_count": len(img_files),
                   "success_count": sum(1 for r in image_results if r.get("description")),
                   "images": image_results
               }
-              with open(json_path, "w", encoding="utf-8") as f:
-                  json.dump(payload, f, ensure_ascii=False, indent=2)
-              log("Saved analysis:", len(image_results), "images ->", json_path)
-              log("DONE_V2_OK")
+              json_path = os.path.join(out_dir, "book-images.json")
+              try:
+                  with open(json_path, "w", encoding="utf-8") as f:
+                      f.write(json.dumps(payload, ensure_ascii=False, indent=2))
+                  json_ok = True
+                  log("Saved analysis:", len(image_results), "images ->", json_path)
+              except Exception as je:
+                  log("JSON_FAILED:", repr(je))
+                  traceback.print_exc()
+                  # fallback JSONL
+                  try:
+                      jsonl_path = os.path.join(out_dir, "book-images.jsonl")
+                      with open(jsonl_path, "w", encoding="utf-8") as f:
+                          for r in image_results:
+                              f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                      log("WROTE_JSONL_FALLBACK:", jsonl_path)
+                  except Exception as je2:
+                      log("JSONL_FAILED:", repr(je2))
+                      traceback.print_exc()
+
+              log("DONE_V3_OK text_ok=%s json_ok=%s" % (text_ok, json_ok))
+
           except Exception as e:
               log("FATAL:", repr(e))
               traceback.print_exc()
-              sys.exit(1)
+              # Only fail if text was not written at all
+              if not text_ok:
+                  sys.exit(1)
+              else:
+                  log("WARN: continuing despite error because text_ok=True")
           PY
 
       - name: Upload results to Drive
