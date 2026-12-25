@@ -1,0 +1,230 @@
+name: Analyze UGR Images
+"on":
+  workflow_dispatch:
+    inputs:
+      source_dir:
+        description: "پوشه تصاویر UGR در Drive"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/ugr-micromorph"
+      output_dir:
+        description: "پوشه خروجی تحلیل"
+        required: false
+        default: "openwebui/results/پروفسور خرمالی/ugr-micromorph/analysis"
+      total_accounts:
+        description: "تعداد کل اکانت‌ها"
+        required: false
+        default: "7"
+      account_index:
+        description: "شماره این اکانت (0 تا total-1)"
+        required: false
+        default: "0"
+      max_images:
+        description: "حداکثر تصویر برای این اکانت (0 = همه)"
+        required: false
+        default: "50"
+      min_bytes:
+        description: "حداقل حجم تصویر (فیلتر تزئینی)"
+        required: false
+        default: "5000"
+      gemini_model:
+        description: "مدل Gemini Vision"
+        required: false
+        default: "gemini-3.8-flash"
+jobs:
+  analyze-ugr-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests google-generativeai pillow
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Download images index and selected images
+        env:
+          SRC: ${{ github.event.inputs.source_dir }}
+          ACC_IDX: ${{ github.event.inputs.account_index }}
+          TOTAL: ${{ github.event.inputs.total_accounts }}
+          MAX_IMAGES: ${{ github.event.inputs.max_images }}
+          MIN_BYTES: ${{ github.event.inputs.min_bytes }}
+        run: |
+          mkdir -p work/images work/out
+          rclone copyto "gdrive1:${SRC}/images-index.json" work/images-index.json --progress || true
+          python3 - << 'PY'
+          import os, json
+          idx = json.load(open("work/images-index.json", encoding="utf-8"))
+          items = [i for i in idx.get("images", []) if (i.get("bytes") or 0) >= int(os.environ.get("MIN_BYTES", "5000"))]
+          # split by account
+          acc = int(os.environ.get("ACC_IDX", "0"))
+          total = int(os.environ.get("TOTAL", "1"))
+          picked = [i for n, i in enumerate(items) if n % total == acc]
+          max_img = int(os.environ.get("MAX_IMAGES", "0") or 0)
+          if max_img > 0:
+              picked = picked[:max_img]
+          with open("work/picked.json", "w", encoding="utf-8") as f:
+              json.dump(picked, f, ensure_ascii=False, indent=2)
+          with open("work/picked_list.txt", "w", encoding="utf-8") as f:
+              for i in picked:
+                  f.write(i["file"] + "\n")
+          print("total_images:", len(items), "| picked:", len(picked), "| account:", acc, "/", total)
+          PY
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            rclone copyto "gdrive1:${SRC}/$f" "work/images/$(basename "$f")" --progress || true
+          done < work/picked_list.txt
+          ls -la work/images/ | head -10
+
+      - name: Analyze images with Gemini Vision
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: ${{ github.event.inputs.gemini_model }}
+          ACC_IDX: ${{ github.event.inputs.account_index }}
+        run: |
+          python3 - << 'PY'
+          import os, sys, json, time, re, traceback
+          import google.generativeai as genai
+
+          def log(*a):
+              print(*a, flush=True)
+
+          def clean_text(s):
+              if not s:
+                  return ""
+              s = s.encode("utf-8", "replace").decode("utf-8")
+              s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", s)
+              return s
+
+          try:
+              raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+              keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+              if not keys:
+                  single = os.environ.get("GEMINI_API_KEY", "").strip()
+                  if single:
+                      keys = [single]
+              log("Total Gemini keys:", len(keys))
+              if not keys:
+                  raise RuntimeError("No Gemini API key found")
+
+              key_index = 0
+              def configure_key():
+                  global key_index
+                  genai.configure(api_key=keys[key_index % len(keys)])
+                  return key_index % len(keys)
+
+              model_name = os.environ["GEMINI_MODEL"]
+              picked = json.load(open("work/picked.json", encoding="utf-8"))
+              log("images to analyze:", len(picked))
+
+              results = []
+              for idx, item in enumerate(picked):
+                  fname = os.path.basename(item["file"])
+                  fpath = os.path.join("work/images", fname)
+                  if not os.path.exists(fpath):
+                      log(f"  [{idx+1}/{len(picked)}] MISSING {fname}")
+                      continue
+                  try:
+                      img_bytes = open(fpath, "rb").read()
+                      mime = "image/jpeg"
+                      if img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+                          mime = "image/png"
+                      elif img_bytes[:6] in (b"GIF87a", b"GIF89a"):
+                          mime = "image/gif"
+                      elif img_bytes[:4] == b"RIFF":
+                          mime = "image/webp"
+
+                      label = item.get("alt") or ""
+                      page = item.get("page") or ""
+                      prompt = (
+                          "You are an expert soil micromorphologist. "
+                          "This image is from the UGR 'Soil micromorphography' course (Bullock et al. 1985; Stoops keys). "
+                          f"Page: {page}. Label: {label}. "
+                          "Describe in Persian: main topic, thin-section features (b-fabric: speckled/striated/crystallitic, "
+                          "groundmass, voids, pedofeatures, clay coatings, calcite, micrite, sparite, etc.), diagrams/labels, "
+                          "and key technical terms. Be concise and accurate."
+                      )
+
+                      desc = ""
+                      for attempt in range(3):
+                          ki = configure_key()
+                          try:
+                              model = genai.GenerativeModel(model_name)
+                              resp = model.generate_content([
+                                  prompt,
+                                  {"mime_type": mime, "data": img_bytes}
+                              ])
+                              desc = resp.text or ""
+                              log(f"  [{idx+1}/{len(picked)}] OK {fname} with key #{ki+1}")
+                              break
+                          except Exception as e:
+                              msg = str(e)
+                              log(f"  [{idx+1}] attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                              key_index += 1
+                              if "429" in msg or "quota" in msg.lower():
+                                  time.sleep(10)
+                              else:
+                                  time.sleep(3)
+                      results.append({
+                          "index": idx,
+                          "file": item["file"],
+                          "page": page,
+                          "label": label,
+                          "bytes": item.get("bytes"),
+                          "description": clean_text(desc)[:4000]
+                      })
+                      key_index += 1
+                      time.sleep(2)
+                  except Exception as e:
+                      log("Image error:", fname, str(e)[:100])
+                      traceback.print_exc()
+                      results.append({"index": idx, "file": item["file"], "error": clean_text(str(e))[:500]})
+
+              acc_idx = int(os.environ.get("ACC_IDX", "0"))
+              out_path = f"work/out/ugr-images-part{acc_idx}.json"
+              payload = {
+                  "source": "UGR micromorph images",
+                  "account_index": acc_idx,
+                  "count": len(results),
+                  "images": results
+              }
+              with open(out_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+              log("Saved:", out_path, "| count:", len(results))
+              log("DONE_UGR_ANALYZE_OK")
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
+          PY
+
+      - name: Upload results to Drive
+        if: always()
+        env:
+          OUT: ${{ github.event.inputs.output_dir }}
+        run: |
+          rclone copy work/out "gdrive1:${OUT}/" --progress || true
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT}/" | tail -20 || true
