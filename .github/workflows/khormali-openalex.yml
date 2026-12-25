@@ -1,0 +1,147 @@
+name: Khormali OpenAlex
+"on":
+  workflow_dispatch:
+    inputs:
+      author_id:
+        description: "OpenAlex author id (e.g. A5066088108)"
+        required: true
+        default: "A5066088108"
+      max_papers:
+        description: "حداکثر مقاله در این صفحه"
+        required: false
+        default: "25"
+      page:
+        description: "شماره صفحه OpenAlex (1-based)"
+        required: false
+        default: "1"
+      output_dir:
+        description: "پوشه خروجی در Drive"
+        required: false
+        default: "openwebui/results/khormali-openalex"
+jobs:
+  fetch-openalex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests
+
+      - name: Setup rclone
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONFIG_CONTENT }}
+        run: |
+          curl https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          python3 - << 'DEC'
+          import os, base64
+          raw = os.environ.get("RCLONE_CONF", "")
+          decoded = base64.b64decode(raw + "==" * ((4 - len(raw) % 4) % 4), validate=False).decode("utf-8", errors="ignore")
+          if "[gdrive1]" in decoded or "type = drive" in decoded:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(decoded)
+              print("DECODED_BASE64: yes")
+          else:
+              open(os.path.expanduser("~/.config/rclone/rclone.conf"), "w", encoding="utf-8").write(raw)
+              print("RAW_PLAIN: yes")
+          DEC
+          rclone listremotes
+
+      - name: Fetch OpenAlex works
+        env:
+          AUTHOR_ID: ${{ github.event.inputs.author_id }}
+          MAX_PAPERS: ${{ github.event.inputs.max_papers }}
+          PAGE: ${{ github.event.inputs.page }}
+        run: |
+          python3 - << 'PY'
+          import os, json, sys, traceback, requests
+
+          def log(*a):
+              print(*a, flush=True)
+
+          try:
+              aid = os.environ["AUTHOR_ID"].strip()
+              max_papers = int(os.environ["MAX_PAPERS"]) if os.environ.get("MAX_PAPERS") else 25
+              page = int(os.environ["PAGE"]) if os.environ.get("PAGE") else 1
+
+              log("author_id:", aid, "| max_papers:", max_papers, "| page:", page)
+
+              url = "https://api.openalex.org/works"
+              params = {
+                  "filter": f"author.id:{aid}",
+                  "sort": "cited_by_count:desc",
+                  "per-page": str(max_papers),
+                  "page": str(page),
+                  "mailto": "saman@example.com"
+              }
+              headers = {"User-Agent": "saman-ai-research/1.0 (mailto:saman@example.com)"}
+              r = requests.get(url, params=params, headers=headers, timeout=60)
+              log("HTTP:", r.status_code)
+              r.raise_for_status()
+              data = r.json()
+
+              meta = data.get("meta", {})
+              log("meta.count:", meta.get("count"), "| page:", meta.get("page"), "| per_page:", meta.get("per_page"))
+
+              def abstract_from_inv(inv):
+                  if not inv:
+                      return ""
+                  words = []
+                  for word, positions in inv.items():
+                      for p in positions:
+                          words.append((p, word))
+                  words.sort()
+                  return " ".join(w for _, w in words)
+
+              works = []
+              for w in data.get("results", []):
+                  works.append({
+                      "id": w.get("id"),
+                      "doi": w.get("doi"),
+                      "title": w.get("title"),
+                      "year": w.get("publication_year"),
+                      "cited_by_count": w.get("cited_by_count"),
+                      "type": w.get("type"),
+                      "venue": (w.get("primary_location") or {}).get("source", {}).get("display_name") if (w.get("primary_location") or {}).get("source") else None,
+                      "authors": [a.get("author", {}).get("display_name") for a in (w.get("authorships") or [])],
+                      "abstract": abstract_from_inv(w.get("abstract_inverted_index")),
+                      "open_access": (w.get("open_access") or {}).get("is_oa"),
+                      "oa_url": (w.get("open_access") or {}).get("oa_url"),
+                      "landing_page_url": (w.get("primary_location") or {}).get("landing_page_url"),
+                  })
+
+              out_dir = "work/openalex_out"
+              os.makedirs(out_dir, exist_ok=True)
+              out_path = os.path.join(out_dir, f"khormali-articles-part{page}.json")
+              payload = {
+                  "author_id": aid,
+                  "page": page,
+                  "per_page": max_papers,
+                  "total_count": meta.get("count"),
+                  "count_on_page": len(works),
+                  "works": works
+              }
+              with open(out_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+              log("Saved:", out_path, "| works:", len(works))
+              log("DONE_OPENALEX_OK")
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
+          PY
+
+      - name: Upload results to Drive
+        if: always()
+        env:
+          OUT_FOLDER: ${{ github.event.inputs.output_dir }}
+        run: |
+          rclone copy work/openalex_out "gdrive1:${OUT_FOLDER}/" --progress || true
+          echo "=== Uploaded ==="
+          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20 || true
