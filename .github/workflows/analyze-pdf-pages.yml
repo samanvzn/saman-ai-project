@@ -86,7 +86,6 @@ jobs:
           import os
           lines = [l.strip() for l in open("work/pdfs_list.txt", encoding="utf-8") if l.strip()]
           names = [l.split(None, 1)[1] for l in lines if len(l.split(None, 1)) == 2]
-          # همه اکانت‌ها همه PDFها را دانلود می‌کنند؛ تقسیم فقط روی صفحات است
           picked = names
           with open("work/picked.txt", "w", encoding="utf-8") as f:
               f.write("\n".join(picked) + "\n")
