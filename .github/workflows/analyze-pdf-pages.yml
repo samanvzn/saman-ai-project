@@ -5,31 +5,35 @@ name: Analyze PDF Pages
       drive_folder:
         description: "پوشه PDFها در Drive"
         required: true
-        default: "openwebui/results/پروفسور خرمالی/مبکرومورفولوژی/PDF"
+        default: "openwebui/results/پروفسور خرمالی/stoops-pdf"
       output_folder:
         description: "پوشه خروجی در Drive"
         required: false
-        default: "openwebui/results/پروفسور خرمالی/pdf-pages-analysis"
+        default: "openwebui/results/پروفسور خرمالی/pdf-pages-analysis/Stoops 2018 Interpretation"
       total_accounts:
-        description: "تعداد کل اکانت‌ها"
+        description: "تعداد کل اکانت‌ها (برای تقسیم صفحات)"
         required: false
-        default: "8"
+        default: "7"
       account_index:
-        description: "شماره این اکانت (0-7)"
+        description: "شماره این اکانت (0 تا total-1)"
         required: false
         default: "0"
-      max_pdfs_per_account:
-        description: "حداکثر PDF برای این اکانت"
+      start_page:
+        description: "شماره صفحه شروع (0-based)"
         required: false
-        default: "2"
-      max_pages_per_pdf:
-        description: "حداکثر صفحه برای هر PDF (0 = همه)"
+        default: "0"
+      end_page:
+        description: "شماره صفحه پایان (0 = تا آخر)"
+        required: false
+        default: "0"
+      max_pages_per_account:
+        description: "حداکثر صفحه برای این اکانت (0 = همه)"
         required: false
         default: "20"
       dpi:
-        description: "وضوح رندر صفحه (150 یا 200)"
+        description: "وضوح رندر صفحه"
         required: false
-        default: "150"
+        default: "100"
       gemini_model:
         description: "مدل Gemini Vision"
         required: false
@@ -72,160 +76,198 @@ jobs:
       - name: List and download PDFs for this account
         env:
           DRIVE_FOLDER: ${{ github.event.inputs.drive_folder }}
-          TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
           ACCOUNT_INDEX: ${{ github.event.inputs.account_index }}
-          MAX_PDFS: ${{ github.event.inputs.max_pdfs_per_account }}
+          TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
         run: |
-          mkdir -p work/pdf
-          rclone lsf "gdrive1:${DRIVE_FOLDER}" --files-only | grep -iE '\.pdf$' | sort > work/all_pdfs.txt
-          cat work/all_pdfs.txt
+          mkdir -p work/pdfs
+          rclone ls "gdrive1:${DRIVE_FOLDER}/" --include "*.pdf" > work/pdfs_list.txt || true
+          cat work/pdfs_list.txt
           python3 - << 'PY'
           import os
-          all_pdfs = [l.strip() for l in open("work/all_pdfs.txt") if l.strip()]
-          idx = int(os.environ["ACCOUNT_INDEX"])
-          total = int(os.environ["TOTAL_ACCOUNTS"])
-          my_pdfs = [f for i, f in enumerate(all_pdfs) if i % total == idx]
-          my_pdfs = my_pdfs[:int(os.environ["MAX_PDFS"])]
-          with open("work/my_pdfs.txt", "w") as f:
-              f.write("\n".join(my_pdfs) + ("\n" if my_pdfs else ""))
-          print(f"Account {idx}/{total}: {len(my_pdfs)} PDFs")
-          for f in my_pdfs:
-              print(" -", f)
+          lines = [l.strip() for l in open("work/pdfs_list.txt", encoding="utf-8") if l.strip()]
+          names = [l.split(None, 1)[1] for l in lines if len(l.split(None, 1)) == 2]
+          idx = int(os.environ.get("ACCOUNT_INDEX", "0"))
+          total = int(os.environ.get("TOTAL_ACCOUNTS", "1"))
+          picked = [n for i, n in enumerate(names) if i % total == idx] if total > 1 else names
+          open("work/picked.txt", "w", encoding="utf-8").write("\n".join(picked))
+          print("PDFS_TOTAL:", len(names), "| PICKED_FOR_ACCOUNT:", len(picked))
           PY
-          echo "=== downloading ==="
           while IFS= read -r f; do
             [ -z "$f" ] && continue
+            base=$(basename "$f")
             echo "Downloading: $f"
-            rclone copyto "gdrive1:${DRIVE_FOLDER}/${f}" "work/pdf/${f}" --progress
-          done < work/my_pdfs.txt
-          ls -la work/pdf/
+            rclone copyto "gdrive1:${DRIVE_FOLDER}/$f" "work/pdfs/$base" --progress || true
+          done < work/picked.txt
+          ls -la work/pdfs/
 
       - name: Render pages and analyze with Gemini (key rotation)
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_MODEL: ${{ github.event.inputs.gemini_model }}
-          MAX_PAGES: ${{ github.event.inputs.max_pages_per_pdf }}
+          START_PAGE: ${{ github.event.inputs.start_page }}
+          END_PAGE: ${{ github.event.inputs.end_page }}
+          MAX_PAGES_PER_ACCOUNT: ${{ github.event.inputs.max_pages_per_account }}
           DPI: ${{ github.event.inputs.dpi }}
+          ACCOUNT_INDEX: ${{ github.event.inputs.account_index }}
+          TOTAL_ACCOUNTS: ${{ github.event.inputs.total_accounts }}
         run: |
           python3 - << 'PY'
-          import os, json, io, time, glob
+          import os, sys, json, time, re, traceback
           import fitz
           import google.generativeai as genai
-          from pypdf import PdfReader
 
-          raw_keys = os.environ.get("GEMINI_API_KEYS", "")
-          keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
-          if not keys:
-              single = os.environ.get("GEMINI_API_KEY", "").strip()
-              if single:
-                  keys = [single]
-          print("Total Gemini keys:", len(keys))
-          if not keys:
-              raise RuntimeError("No Gemini API key found (GEMINI_API_KEYS is empty)")
+          def log(*a):
+              print(*a, flush=True)
 
-          key_index = 0
-          def configure_key():
-              global key_index
-              genai.configure(api_key=keys[key_index % len(keys)])
-              return key_index % len(keys)
+          def clean_text(s):
+              if not s:
+                  return ""
+              s = s.encode("utf-8", "replace").decode("utf-8")
+              s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", s)
+              return s
 
-          model_name = os.environ["GEMINI_MODEL"]
-          max_pages = int(os.environ["MAX_PAGES"]) if os.environ["MAX_PAGES"] else 0
-          dpi = int(os.environ["DPI"])
+          try:
+              raw_keys = os.environ.get("GEMINI_API_KEYS", "")
+              keys = [k.strip() for k in raw_keys.replace("\r", "\n").split("\n") if k.strip()]
+              if not keys:
+                  single = os.environ.get("GEMINI_API_KEY", "").strip()
+                  if single:
+                      keys = [single]
+              log("Total Gemini keys:", len(keys))
+              if not keys:
+                  raise RuntimeError("No Gemini API key found")
 
-          pdf_files = sorted(glob.glob("work/pdf/*.pdf"))
-          print("PDFs:", len(pdf_files))
+              key_index = 0
+              def configure_key():
+                  global key_index
+                  genai.configure(api_key=keys[key_index % len(keys)])
+                  return key_index % len(keys)
 
-          for pdf_path in pdf_files:
-              name = os.path.splitext(os.path.basename(pdf_path))[0]
-              print("=== Processing:", name)
-              out_dir = f"work/out/{name}"
-              os.makedirs(out_dir, exist_ok=True)
+              model_name = os.environ["GEMINI_MODEL"]
+              start_page = int(os.environ.get("START_PAGE", "0") or 0)
+              end_page = int(os.environ.get("END_PAGE", "0") or 0)
+              max_pages = int(os.environ.get("MAX_PAGES_PER_ACCOUNT", "20") or 20)
+              dpi = int(os.environ.get("DPI", "100") or 100)
+              acc_idx = int(os.environ.get("ACCOUNT_INDEX", "0") or 0)
+              total_acc = int(os.environ.get("TOTAL_ACCOUNTS", "1") or 1)
+
+              out_dir = "work/pdf_out"
               pages_dir = os.path.join(out_dir, "pages")
               os.makedirs(pages_dir, exist_ok=True)
 
-              text = ""
-              try:
-                  reader = PdfReader(pdf_path)
-                  for page in reader.pages:
-                      text += (page.extract_text() or "") + "\n"
-              except Exception as e:
-                  print("pypdf error:", str(e)[:150])
-              with open(os.path.join(out_dir, f"{name}.txt"), "w", encoding="utf-8") as f:
-                  f.write(text)
-              print("Text len:", len(text))
+              pdfs = sorted([f for f in os.listdir("work/pdfs") if f.lower().endswith(".pdf")])
+              log("PDF files to process:", len(pdfs))
+              if not pdfs:
+                  raise RuntimeError("No PDF files found")
 
-              doc = fitz.open(pdf_path)
-              total_pages = doc.page_count
-              pages_to_process = total_pages if max_pages == 0 else min(total_pages, max_pages)
-              print("Pages:", total_pages, "| processing:", pages_to_process)
+              all_results = []
+              for pdf_name in pdfs:
+                  pdf_path = os.path.join("work/pdfs", pdf_name)
+                  doc = fitz.open(pdf_path)
+                  total_pages = doc.page_count
+                  log("PDF:", pdf_name, "| total_pages:", total_pages)
 
-              page_results = []
-              for page_idx in range(pages_to_process):
-                  page = doc[page_idx]
-                  pix = page.get_pixmap(dpi=dpi)
-                  img_path = os.path.join(pages_dir, f"page_{page_idx+1:03d}.png")
-                  pix.save(img_path)
-                  with open(img_path, "rb") as im:
-                      img_bytes = im.read()
+                  eff_start = start_page
+                  eff_end = end_page if end_page > 0 else total_pages
+                  eff_end = min(eff_end, total_pages)
 
-                  prompt = (
-                      "You are an expert soil micromorphologist. "
-                      "This is a page/slide from a micromorphology lecture. "
-                      "Describe in Persian: main topic, any thin-section features "
-                      "(speckled, birefringence, b-fabric, groundmass, voids, pedofeatures, "
-                      "clay coatings, calcite, micrite, sparite, etc.), diagrams/labels, "
-                      "and key technical terms. Be concise and accurate."
-                  )
+                  # split pages between accounts if total_acc > 1
+                  if total_acc > 1:
+                      span = max(0, eff_end - eff_start)
+                      per = (span + total_acc - 1) // total_acc
+                      a_start = eff_start + acc_idx * per
+                      a_end = min(eff_start + (acc_idx + 1) * per, eff_end)
+                  else:
+                      a_start = eff_start
+                      a_end = eff_end
 
-                  desc = ""
-                  for attempt in range(3):
-                      ki = configure_key()
+                  if max_pages > 0:
+                      a_end = min(a_end, a_start + max_pages)
+
+                  log("Account", acc_idx, "/", total_acc, "-> pages", a_start, "to", a_end - 1)
+
+                  for pno in range(a_start, a_end):
                       try:
-                          model = genai.GenerativeModel(model_name)
-                          resp = model.generate_content([
-                              prompt,
-                              {"mime_type": "image/png", "data": img_bytes}
-                          ])
-                          desc = resp.text
-                          print(f"  page {page_idx+1} OK with key #{ki+1}")
-                          break
-                      except Exception as e:
-                          msg = str(e)
-                          print(f"  page {page_idx+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
-                          key_index += 1
-                          if "429" in msg or "quota" in msg.lower():
-                              time.sleep(10)
-                          else:
-                              time.sleep(3)
-                  page_results.append({
-                      "page": page_idx + 1,
-                      "image": f"page_{page_idx+1:03d}.png",
-                      "description": desc[:4000]
-                  })
-                  key_index += 1
-                  time.sleep(2)
+                          page = doc.load_page(pno)
+                          pix = page.get_pixmap(dpi=dpi)
+                          png_path = os.path.join(pages_dir, f"page_{pno:03d}.png")
+                          pix.save(png_path)
 
-              with open(os.path.join(out_dir, f"{name}-pages.json"), "w", encoding="utf-8") as f:
-                  json.dump({
-                      "pdf": name,
-                      "total_pages": total_pages,
-                      "processed_pages": pages_to_process,
-                      "text_length": len(text),
-                      "pages": page_results
-                  }, f, ensure_ascii=False, indent=2)
-              print("Saved pages analysis for", name)
+                          img_bytes = open(png_path, "rb").read()
+                          prompt = (
+                              "You are an expert soil micromorphologist. "
+                              "This is a page from 'Interpretation of Micromorphological Features of Soils and Regoliths' "
+                              "(Stoops, Marcelino & Mees, 2018). "
+                              "Describe in Persian: main topic, thin-section features (b-fabric, groundmass, voids, "
+                              "pedofeatures, clay coatings, calcite, micrite, sparite, etc.), diagrams/labels, and key terms. "
+                              "Be concise and accurate."
+                          )
+
+                          desc = ""
+                          for attempt in range(3):
+                              ki = configure_key()
+                              try:
+                                  model = genai.GenerativeModel(model_name)
+                                  resp = model.generate_content([
+                                      prompt,
+                                      {"mime_type": "image/png", "data": img_bytes}
+                                  ])
+                                  desc = resp.text or ""
+                                  log(f"  page {pno+1}/{total_pages} OK with key #{ki+1}")
+                                  break
+                              except Exception as e:
+                                  msg = str(e)
+                                  log(f"  page {pno+1} attempt {attempt+1} key #{ki+1} error:", msg[:200])
+                                  key_index += 1
+                                  if "429" in msg or "quota" in msg.lower():
+                                      time.sleep(10)
+                                  else:
+                                      time.sleep(3)
+                          all_results.append({
+                              "pdf": pdf_name,
+                              "page": pno,
+                              "file": f"page_{pno:03d}.png",
+                              "description": clean_text(desc)[:4000]
+                          })
+                          key_index += 1
+                          time.sleep(2)
+                      except Exception as e:
+                          log("Page error:", pno, str(e)[:100])
+                          traceback.print_exc()
+                          all_results.append({
+                              "pdf": pdf_name,
+                              "page": pno,
+                              "file": f"page_{pno:03d}.png",
+                              "description": "",
+                              "error": clean_text(str(e))[:500]
+                          })
+                  doc.close()
+
+              part_path = os.path.join(out_dir, f"Stoops 2018 Interpretation-pages-part{acc_idx}.json")
+              payload = {
+                  "pdf": "Stoops 2018 Interpretation",
+                  "account_index": acc_idx,
+                  "total_accounts": total_acc,
+                  "start_page": start_page,
+                  "end_page": end_page,
+                  "page_count": len(all_results),
+                  "pages": all_results
+              }
+              with open(part_path, "w", encoding="utf-8") as f:
+                  json.dump(payload, f, ensure_ascii=False, indent=2)
+              log("Saved part:", part_path, "| pages:", len(all_results))
+              log("DONE_V3_OK")
+          except Exception as e:
+              log("FATAL:", repr(e))
+              traceback.print_exc()
+              sys.exit(1)
           PY
 
       - name: Upload results to Drive
+        if: always()
         env:
           OUT_FOLDER: ${{ github.event.inputs.output_folder }}
         run: |
-          for d in work/out/*/; do
-            [ -d "$d" ] || continue
-            base=$(basename "$d")
-            echo "Uploading: $base"
-            rclone copy "$d" "gdrive1:${OUT_FOLDER}/${base}/" --progress
-          done
+          rclone copy work/pdf_out "gdrive1:${OUT_FOLDER}/" --progress || true
           echo "=== Uploaded ==="
-          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -30
+          rclone ls "gdrive1:${OUT_FOLDER}/" | tail -20 || true
