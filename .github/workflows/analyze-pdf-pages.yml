@@ -89,7 +89,8 @@ jobs:
           idx = int(os.environ.get("ACCOUNT_INDEX", "0"))
           total = int(os.environ.get("TOTAL_ACCOUNTS", "1"))
           picked = [n for i, n in enumerate(names) if i % total == idx] if total > 1 else names
-          open("work/picked.txt", "w", encoding="utf-8").write("\n".join(picked))
+          with open("work/picked.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(picked) + "\n")
           print("PDFS_TOTAL:", len(names), "| PICKED_FOR_ACCOUNT:", len(picked))
           PY
           while IFS= read -r f; do
@@ -171,7 +172,6 @@ jobs:
                   eff_end = end_page if end_page > 0 else total_pages
                   eff_end = min(eff_end, total_pages)
 
-                  # split pages between accounts if total_acc > 1
                   if total_acc > 1:
                       span = max(0, eff_end - eff_start)
                       per = (span + total_acc - 1) // total_acc
